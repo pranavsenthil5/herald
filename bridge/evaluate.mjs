@@ -33,9 +33,20 @@ import {
   exportCareerOpsUserLayer,
   exportSummaryLine,
 } from "./career-ops-export.mjs";
+import { getProfile } from "./profile.mjs";
 
 function nowIso() {
   return new Date().toISOString();
+}
+
+function profileCandidateYears() {
+  try {
+    const raw = getProfile()?.background?.yearsExperience;
+    const n = Number(raw);
+    return Number.isFinite(n) ? n : null;
+  } catch {
+    return null;
+  }
 }
 
 function getAiSettings() {
@@ -697,9 +708,15 @@ export async function evaluateJob({
     emitStatus("parsing");
     const raw = result.stdout.trim() || result.stderr.trim();
     const report = extractReportMarkdown(raw);
-    const score = parseScore(report);
-    const verdict = parseVerdict(report);
-    const { summary, band, action } = enrichEvaluationMeta({ score, reportMd: report });
+    const parsedScore = parseScore(report);
+    const parsedVerdict = parseVerdict(report);
+    const { score, summary, band, action } = enrichEvaluationMeta({
+      score: parsedScore,
+      reportMd: report,
+      parsedYears,
+      candidateYears: profileCandidateYears(),
+    });
+    const verdict = summary?.finalDecision || action || parsedVerdict;
 
     emitStatus("saving");
     const ts = nowIso();

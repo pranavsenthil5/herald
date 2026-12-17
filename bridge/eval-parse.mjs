@@ -95,6 +95,93 @@ function yearsRange(raw) {
   return { min: lo, max: hi };
 }
 
+function yearsMinimum(range) {
+  if (!range || typeof range !== "object") return null;
+  const min = finiteOrNull(range.min);
+  const max = finiteOrNull(range.max);
+  if (min != null) return min;
+  return max;
+}
+
+function candidateYearsValue(explicit, summary) {
+  const fromExplicit = finiteOrNull(explicit);
+  if (fromExplicit != null) return fromExplicit;
+  return finiteOrNull(summary?.yearsCandidate);
+}
+
+function cloneSummary(summary) {
+  if (!summary || typeof summary !== "object") return null;
+  return {
+    ...summary,
+    hardStops: Array.isArray(summary.hardStops) ? [...summary.hardStops] : [],
+    softGaps: Array.isArray(summary.softGaps) ? [...summary.softGaps] : [],
+    requirementMatches: Array.isArray(summary.requirementMatches)
+      ? summary.requirementMatches.map((row) => ({ ...row }))
+      : [],
+  };
+}
+
+/**
+ * Enforce years and required-skill gates after the model scores a report.
+ * A required minimum above candidate YOE becomes Skip at ≤2.0.
+ * A missing required skill cannot remain Apply.
+ *
+ * @param {{
+ *   score?: number | null,
+ *   summary?: Record<string, unknown> | null,
+ *   parsedYears?: { min?: number, max?: number } | null,
+ *   candidateYears?: number | null,
+ * }} [input]
+ */
+export function clampEvaluation(input = {}) {
+  const summary = cloneSummary(input.summary);
+  let score = finiteOrNull(input.score);
+  if (score == null) score = finiteOrNull(summary?.score);
+
+  const requiredMin =
+    yearsMinimum(summary?.yearsRequired) ?? yearsMinimum(input.parsedYears);
+  const candidateYears = candidateYearsValue(input.candidateYears, summary);
+
+  if (
+    requiredMin != null &&
+    candidateYears != null &&
+    requiredMin > candidateYears
+  ) {
+    score = score == null ? 2 : Math.min(score, 2);
+    if (summary) {
+      if (!summary.yearsRequired) {
+        summary.yearsRequired = { min: requiredMin, max: requiredMin };
+      }
+      summary.yearsCandidate = candidateYears;
+      summary.yearsDelta = candidateYears - requiredMin;
+      summary.score = score;
+      summary.finalDecision = "Skip";
+      const reason = `Required ${requiredMin}+ years vs candidate ${candidateYears} YOE`;
+      if (!summary.hardStops.some((stop) => /years/i.test(stop))) {
+        summary.hardStops.push(reason);
+      }
+    }
+    return { score, summary, yearsClamped: true, missingRequired: false };
+  }
+
+  const missingRequired = Boolean(
+    summary?.requirementMatches?.some(
+      (row) => row?.priority === "required" && row?.match === "missing",
+    ),
+  );
+  if (missingRequired && score != null && score > 3.9) {
+    score = 3.9;
+    if (summary) {
+      summary.score = score;
+      if (!summary.finalDecision || summary.finalDecision === "Apply") {
+        summary.finalDecision = "Consider";
+      }
+    }
+  }
+
+  return { score, summary, yearsClamped: false, missingRequired };
+}
+
 /**
  * @param {string} report
  * @returns {Record<string, unknown> | null}
@@ -144,19 +231,34 @@ export function parseMachineSummary(report) {
 
 /**
  * Enrich a parsed evaluation with band + recommended action.
- * @param {{ score: number | null, reportMd: string, summary?: Record<string, unknown> | null }} input
+ * Applies the years / required-skill clamp before mapping the score.
+ * @param {{
+ *   score: number | null,
+ *   reportMd: string,
+ *   summary?: Record<string, unknown> | null,
+ *   parsedYears?: { min?: number, max?: number } | null,
+ *   candidateYears?: number | null,
+ * }} input
  */
 export function enrichEvaluationMeta(input) {
-  const score = input.score;
-  const summary = input.summary ?? parseMachineSummary(input.reportMd);
+  const parsedSummary = input.summary ?? parseMachineSummary(input.reportMd);
+  const clamped = clampEvaluation({
+    score: input.score,
+    summary: parsedSummary,
+    parsedYears: input.parsedYears,
+    candidateYears: input.candidateYears,
+  });
+  const score = clamped.score;
+  const summary = clamped.summary;
   const band = bandForScore(score);
-  const hardStop = Boolean(summary?.hardStops?.length);
+  const hardStop = Boolean(summary?.hardStops?.length) || clamped.yearsClamped;
   const action =
     recommendationFor(score, { hardStop }) ||
     summary?.finalDecision ||
     band?.decision ||
     null;
   return {
+    score,
     summary,
     band: band
       ? { id: band.id, label: band.label, decision: band.decision, min: band.min }

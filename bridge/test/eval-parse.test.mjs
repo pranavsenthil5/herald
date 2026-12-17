@@ -6,6 +6,7 @@ import {
   parseVerdict,
   parseMachineSummary,
   enrichEvaluationMeta,
+  clampEvaluation,
 } from "../eval-parse.mjs";
 
 const REPORT = `<<report-md>>
@@ -47,6 +48,64 @@ Strong fit for platform work.
 VERDICT: 4.2/5 — Strong platform fit
 `;
 
+const MATCHED_REPORT = REPORT.replace("min: 3", "min: 2").replace(
+  "years_delta: -0.4",
+  "years_delta: 0.6",
+);
+
+const UNSPECIFIED_YEARS_REPORT = `<<report-md>>
+# Evaluation: Acme — Engineer
+
+## Machine Summary
+\`\`\`yaml
+company: Acme
+role: Engineer
+score: 4.1
+final_decision: Apply
+years_required: null
+years_candidate: 2.6
+years_delta: null
+requirement_matches:
+  - requirement: Go APIs
+    priority: required
+    match: matched
+    jd_evidence: Go required
+    candidate_evidence: Acme API work
+hard_stops: []
+\`\`\`
+<</report-md>>
+`;
+
+const MISSING_REQUIRED_REPORT = `<<report-md>>
+# Evaluation: Acme — Engineer
+
+## Machine Summary
+\`\`\`yaml
+company: Acme
+role: Engineer
+score: 4.2
+final_decision: Apply
+years_required:
+  min: 2
+  max: 4
+years_candidate: 2.6
+years_delta: 0.6
+requirement_matches:
+  - requirement: Design systems
+    priority: required
+    match: missing
+    jd_evidence: Experience working with design systems
+    candidate_evidence: null
+  - requirement: TypeScript
+    priority: required
+    match: matched
+    jd_evidence: Strong TypeScript
+    candidate_evidence: Herald TypeScript work
+hard_stops: []
+\`\`\`
+<</report-md>>
+`;
+
 describe("eval-parse", () => {
   it("extracts the report envelope", () => {
     const md = extractReportMarkdown(REPORT);
@@ -77,9 +136,70 @@ describe("eval-parse", () => {
   });
 
   it("enriches with score band action", () => {
-    const md = extractReportMarkdown(REPORT);
+    const md = extractReportMarkdown(MATCHED_REPORT);
     const meta = enrichEvaluationMeta({ score: 4.2, reportMd: md });
+    assert.equal(meta.score, 4.2);
     assert.equal(meta.band?.id, "apply");
     assert.equal(meta.action, "Apply");
+  });
+
+  it("clamps a 3+ years bar against 2.6 YOE to Skip", () => {
+    const md = extractReportMarkdown(REPORT);
+    const summary = parseMachineSummary(md);
+    const clamped = clampEvaluation({
+      score: 4.2,
+      summary,
+      candidateYears: 2.6,
+    });
+    assert.equal(clamped.score, 2);
+    assert.equal(clamped.yearsClamped, true);
+    assert.equal(clamped.summary.finalDecision, "Skip");
+    assert.match(clamped.summary.hardStops.join(" "), /Required 3\+ years vs candidate 2.6 YOE/);
+
+    const meta = enrichEvaluationMeta({
+      score: 4.2,
+      reportMd: md,
+      candidateYears: 2.6,
+    });
+    assert.equal(meta.score, 2);
+    assert.equal(meta.action, "Skip");
+    assert.equal(meta.band?.decision, "Skip");
+  });
+
+  it("uses cached JD years when the summary left years unspecified", () => {
+    const md = extractReportMarkdown(UNSPECIFIED_YEARS_REPORT);
+    const meta = enrichEvaluationMeta({
+      score: 4.1,
+      reportMd: md,
+      parsedYears: { min: 3, max: 3 },
+      candidateYears: 2.6,
+    });
+    assert.equal(meta.score, 2);
+    assert.equal(meta.action, "Skip");
+    assert.equal(meta.summary.yearsRequired.min, 3);
+  });
+
+  it("caps Apply at Consider when a required skill is missing", () => {
+    const md = extractReportMarkdown(MISSING_REQUIRED_REPORT);
+    const meta = enrichEvaluationMeta({
+      score: 4.2,
+      reportMd: md,
+      candidateYears: 2.6,
+    });
+    assert.equal(meta.score, 3.9);
+    assert.equal(meta.action, "Consider");
+    assert.equal(meta.summary.finalDecision, "Consider");
+  });
+
+  it("leaves a 2+ match with required skills matched unchanged", () => {
+    const md = extractReportMarkdown(MATCHED_REPORT);
+    const meta = enrichEvaluationMeta({
+      score: 4.2,
+      reportMd: md,
+      candidateYears: 2.6,
+    });
+    assert.equal(meta.score, 4.2);
+    assert.equal(meta.action, "Apply");
+    assert.equal(meta.summary.finalDecision, "Apply");
   });
 });
