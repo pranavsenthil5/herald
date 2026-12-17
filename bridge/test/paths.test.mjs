@@ -5,6 +5,7 @@ import { join } from "node:path";
 import {
   defaultApplicationSupportRoot,
   envFirst,
+  sameDataRoot,
 } from "../paths.mjs";
 
 test("envFirst returns first non-empty value", () => {
@@ -28,4 +29,12 @@ test("defaultApplicationSupportRoot is under Application Support/Herald on darwi
     defaultApplicationSupportRoot(),
     join(homedir(), "Library", "Application Support", "Herald"),
   );
+});
+
+test("sameDataRoot compares resolved paths", () => {
+  const root = join(homedir(), "Library", "Application Support", "Herald");
+  assert.equal(sameDataRoot(root, `${root}/`), true);
+  assert.equal(sameDataRoot(root, join(homedir(), "herald-data")), false);
+  assert.equal(sameDataRoot(root, ""), false);
+  assert.equal(sameDataRoot(null, root), false);
 });

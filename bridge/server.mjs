@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import http from "node:http";
 import { menuBarStatus, enableDailyScanner } from "./menu-bar.mjs";
-import { ensureDataLayout, codeRoot, dataRoot, portalsPath, pipelinePath, bridgePort } from "./paths.mjs";
+import { ensureDataLayout, codeRoot, dataRoot, portalsPath, pipelinePath, bridgePort, sameDataRoot } from "./paths.mjs";
 import { probeEnvironment } from "./deps.mjs";
 import {
   listPortals,
@@ -1659,9 +1659,18 @@ server.on("error", async (err) => {
     const res = await fetch(`http://${HOST}:${PORT}/api/health`);
     if (!res.ok) throw new Error(`health ${res.status}`);
     const body = await res.json();
+    const runningRoot = body.dataRoot || body.database?.dataRoot;
+    const expectedRoot = dataRoot();
+    if (runningRoot && !sameDataRoot(runningRoot, expectedRoot)) {
+      console.error(`Port ${PORT} is held by a Herald bridge using a different data folder.`);
+      console.error(`  running: ${runningRoot}`);
+      console.error(`  this process: ${expectedRoot}`);
+      console.error("Stop the other bridge before starting this one.");
+      process.exit(1);
+    }
     console.log(`Herald bridge already running on http://${HOST}:${PORT}`);
     console.log(`  code: ${body.codeRoot || codeRoot()}`);
-    console.log(`  data: ${body.dataRoot || dataRoot()}`);
+    console.log(`  data: ${runningRoot || expectedRoot}`);
     console.log("  (reusing it; this process stays idle until you stop npm)");
     setInterval(() => {}, 1 << 30);
   } catch (e) {

@@ -144,6 +144,15 @@ export function dataRoot() {
   return resolve(defaultApplicationSupportRoot());
 }
 
+/** True when two data-root paths resolve to the same folder. */
+export function sameDataRoot(a, b) {
+  if (a == null || b == null) return false;
+  const left = String(a).trim();
+  const right = String(b).trim();
+  if (!left || !right) return false;
+  return resolve(left) === resolve(right);
+}
+
 /**
  * SQLite path. Prefer HERALD_DB / PROJECT_X_DB.
  * Default file is herald.sqlite; falls back to project-x.sqlite if still present.
