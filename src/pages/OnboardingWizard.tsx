@@ -12,6 +12,7 @@ import {
   MonitorCheck,
   Palette,
   PartyPopper,
+  RefreshCw,
   ShieldCheck,
   Sparkles,
   User,
@@ -31,6 +32,7 @@ import { useAppearance } from "@/lib/appearance";
 import { ONBOARDING_BRAND_SIZE } from "@/lib/brand";
 import { YES_NO, WORK_STATUS } from "@/lib/profile-options";
 import { type Theme } from "@/lib/theme";
+import { cn } from "@/lib/utils";
 
 /** Shared type scale for onboarding step titles / body copy. */
 const ONBOARDING_TITLE = "text-3xl font-semibold tracking-tight sm:text-4xl";
@@ -106,6 +108,7 @@ export function OnboardingWizard({ initialProfile, onComplete, onRestored }: Pro
   const [startTour, setStartTour] = useState(true);
   const [startScan, setStartScan] = useState(true);
   const [envChecks, setEnvChecks] = useState<EnvCheck[] | null>(null);
+  const [envChecking, setEnvChecking] = useState(false);
   const [aiProvider, setAiProvider] = useState<"chatgpt" | "codex">("chatgpt");
   const [aiModel, setAiModel] = useState("gpt-4.1-mini");
   const [aiCodexModel, setAiCodexModel] = useState("");
@@ -214,12 +217,25 @@ export function OnboardingWizard({ initialProfile, onComplete, onRestored }: Pro
     }
   }
 
+  async function refreshEnvChecks() {
+    setEnvChecking(true);
+    setError(null);
+    try {
+      const env = await api.environment();
+      setEnvChecks(env.checks);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setEnvChecking(false);
+    }
+  }
+
   function validateStep(): string | null {
     switch (step.id) {
       case "system":
         if (!envChecks) return "Still checking your system…";
-        if (envChecks.some((c) => !c.ok)) {
-          return "Install the missing tools above, then continue.";
+        if (envChecks.some((c) => c.severity === "required" && !c.ok)) {
+          return "Install the required tools above, then continue.";
         }
         return null;
       case "cv":
@@ -337,8 +353,20 @@ export function OnboardingWizard({ initialProfile, onComplete, onRestored }: Pro
           <StepShell
             icon={<MonitorCheck className="size-6" />}
             title="System check"
-            description="Herald checks what's already on this Mac. Everything below needs to be ready before you continue."
+            description="Herald checks what's already on this Mac. Required tools must be ready before you continue; recommended and optional ones can wait."
           >
+            <div className="mb-3 flex justify-end">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => void refreshEnvChecks()}
+                disabled={envChecking || busy}
+              >
+                <RefreshCw className={cn(envChecking && "animate-spin")} />
+                Refresh
+              </Button>
+            </div>
             <ul className="space-y-2">
               {(envChecks || []).map((c) => (
                 <li
@@ -348,10 +376,20 @@ export function OnboardingWizard({ initialProfile, onComplete, onRestored }: Pro
                   {c.ok ? (
                     <Check className="mt-0.5 size-4 shrink-0 text-status-accepted" />
                   ) : (
-                    <X className="mt-0.5 size-4 shrink-0 text-destructive" />
+                    <X
+                      className={cn(
+                        "mt-0.5 size-4 shrink-0",
+                        c.severity === "required" ? "text-destructive" : "text-muted-foreground",
+                      )}
+                    />
                   )}
                   <span className="min-w-0 flex-1">
-                    <span className="font-medium">{c.label}</span>
+                    <span className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                      <span className="font-medium">{c.label}</span>
+                      {c.severity === "optional" || c.severity === "recommended" ? (
+                        <span className="text-xs capitalize text-muted-foreground">{c.severity}</span>
+                      ) : null}
+                    </span>
                     <span className="mt-0.5 block text-muted-foreground">{c.detail}</span>
                     {!c.ok && c.installUrl ? (
                       <a
@@ -641,6 +679,7 @@ export function OnboardingWizard({ initialProfile, onComplete, onRestored }: Pro
     startTour,
     displayName,
     envChecks,
+    envChecking,
     aiModel,
     aiKey,
     aiBaseUrl,
