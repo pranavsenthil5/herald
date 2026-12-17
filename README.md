@@ -11,7 +11,8 @@
   <a href="https://pranavsenthil5.vercel.app/herald">Website</a> ·
   <a href="docs/INSTALL.md">Install</a> ·
   <a href="docs/HOW_IT_WORKS.md">How it works</a> ·
-  <a href="docs/CAREER_OPS.md">Career Ops</a>
+  <a href="docs/CAREER_OPS.md">Career Ops</a> ·
+  <a href="docs/WORKFLOWS.md">Workflow tests</a>
 </p>
 
 <p align="center">
