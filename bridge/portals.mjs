@@ -323,6 +323,7 @@ export async function importPortalsCatalog(opts = {}) {
   }
 
   const seed = await loadYamlFile(seedPath);
+  const current = await loadPortalsDoc();
   const next = {};
 
   for (const key of SEED_LIST_KEYS) {
@@ -343,6 +344,14 @@ export async function importPortalsCatalog(opts = {}) {
     }
   } else if (seed.title_filter) {
     next.title_filter = seed.title_filter;
+  }
+
+  // Importing sources during setup must keep the preferences just entered.
+  // An explicit --filters file remains an intentional preference replacement.
+  if (!opts.filtersPath) {
+    for (const key of FILTER_KEYS) {
+      if (key in current) next[key] = current[key];
+    }
   }
 
   let backup = null;

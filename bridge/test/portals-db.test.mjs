@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { after, before, beforeEach, describe, it } from "node:test";
 import { withTempDataRoot } from "./helpers.mjs";
 
@@ -111,5 +113,19 @@ describe("portals db APIs", () => {
     });
     assert.equal(listed.job_boards.length, 1);
     assert.equal(listed.job_boards[0].provider, "greenhouse");
+  });
+
+  it("source import preserves saved filters while an explicit filter file replaces them", async () => {
+    const { dataRoot } = await import("../paths.mjs");
+    const seedPath = join(dataRoot(), "fixture-seed.yml");
+    const filtersPath = join(dataRoot(), "fixture-filters.yml");
+    await writeFile(seedPath, "tracked_companies: []\njob_boards: []\ntitle_filter:\n  positive: [seed]\n");
+    await writeFile(filtersPath, "location_filter:\n  allow: [London]\n");
+    await portals.updateFilters({ location_filter: { allow: ["Remote"] }, title_filter: { positive: ["Platform Engineer"] } });
+    const imported = await portals.importPortalsCatalog({ seedPath, backup: false });
+    assert.deepEqual(imported.location_filter.allow, ["Remote"]);
+    assert.deepEqual(imported.title_filter.positive, ["Platform Engineer"]);
+    const replaced = await portals.importPortalsCatalog({ seedPath, filtersPath, backup: false });
+    assert.deepEqual(replaced.location_filter.allow, ["London"]);
   });
 });
