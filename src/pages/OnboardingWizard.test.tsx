@@ -31,7 +31,7 @@ beforeEach(() => {
   mocks.portals.mockResolvedValue({ tracked_companies: [], job_boards: [] });
   mocks.environment.mockResolvedValue({
     ok: true,
-    checks: [{ id: "node", label: "Node", ok: true, detail: "ok" }],
+    checks: [{ id: "node", label: "Node", severity: "required", ok: true, detail: "ok" }],
   });
   mocks.aiSettings.mockResolvedValue({
     provider: "chatgpt",
@@ -77,18 +77,66 @@ describe("OnboardingWizard", () => {
     expect(mocks.completeOnboarding).not.toHaveBeenCalled();
   });
 
-  it("blocks continue until system checks pass", async () => {
+  it("blocks continue until required system checks pass", async () => {
     const user = userEvent.setup();
     mocks.environment.mockResolvedValue({
       ok: false,
-      checks: [{ id: "node", label: "Node", ok: false, detail: "missing" }],
+      checks: [{ id: "node", label: "Node", severity: "required", ok: false, detail: "missing" }],
     });
     render(<OnboardingWizard onComplete={vi.fn()} onRestored={vi.fn()} />);
     await user.click(await screen.findByRole("button", { name: /get started/i }));
     expect(await screen.findByText(/system check/i)).toBeTruthy();
     await user.click(screen.getByRole("button", { name: /continue/i }));
-    expect(await screen.findByRole("alert")).toHaveTextContent(/install the missing tools/i);
+    expect(await screen.findByRole("alert")).toHaveTextContent(/install the required tools/i);
     expect(screen.queryByText(/add your cv/i)).toBeNull();
+  });
+
+  it("allows continue when only optional Obscura is missing", async () => {
+    const user = userEvent.setup();
+    mocks.environment.mockResolvedValue({
+      ok: true,
+      checks: [
+        { id: "node", label: "Node", severity: "required", ok: true, detail: "ok" },
+        {
+          id: "obscura",
+          label: "Obscura (optional)",
+          severity: "optional",
+          ok: false,
+          detail: "Obscura not found",
+        },
+      ],
+    });
+    render(<OnboardingWizard onComplete={vi.fn()} onRestored={vi.fn()} />);
+    await user.click(await screen.findByRole("button", { name: /get started/i }));
+    expect(await screen.findByText(/system check/i)).toBeTruthy();
+    expect(screen.getByText("Obscura (optional)")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: /continue/i }));
+    expect(await screen.findByText(/add your cv/i)).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("rechecks the environment when Refresh is clicked", async () => {
+    const user = userEvent.setup();
+    mocks.environment
+      .mockResolvedValueOnce({
+        ok: false,
+        checks: [{ id: "node", label: "Node", severity: "required", ok: false, detail: "missing" }],
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        checks: [{ id: "node", label: "Node", severity: "required", ok: true, detail: "Node 22.13.0" }],
+      });
+    render(<OnboardingWizard onComplete={vi.fn()} onRestored={vi.fn()} />);
+    await user.click(await screen.findByRole("button", { name: /get started/i }));
+    expect(await screen.findByText(/system check/i)).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: /continue/i }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/install the required tools/i);
+
+    await user.click(screen.getByRole("button", { name: /^refresh$/i }));
+    await waitFor(() => expect(mocks.environment).toHaveBeenCalledTimes(2));
+    expect(await screen.findByText(/Node 22\.13\.0/i)).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: /continue/i }));
+    expect(await screen.findByText(/add your cv/i)).toBeTruthy();
   });
 
   it("blocks empty about-you and saves when filled", async () => {
