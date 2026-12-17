@@ -80,15 +80,15 @@ Jobs go to SQLite as inbox rows. Auto-filter from **Pipeline** skips evaluated j
 
 ### 4. Evaluate
 
-Default mode is slim fit: overlay `modes/px-fit.md` (not full `oferta`).
+Default mode is slim fit: overlay `modes/px-fit.md` (not full `oferta`). A required years minimum above the profile YOE, including 3+, is a Skip. A required skill needs work, project, or internship evidence; a skills-line mention or a substitute is only partial, and a missing required skill cannot Apply.
 
 `bridge/evaluate.mjs`:
 
 1. Gates (`bridge/eval-gates.mjs`) — blacklist, dealbreaker prefs
-2. JD text / facts (`bridge/job-details.mjs`)
+2. JD text / facts (`bridge/job-details.mjs`) — Career Ops `fetch-jd.mjs`, then `browser-extract.mjs` on a miss. Freehire jobs resolve the go URL to the employer posting first; freehire description HTML is not used.
 3. Export Career Ops user layer
 4. Run ChatGPT API (`openai-eval.mjs` + `px-fit`) or Codex CLI, depending on **Settings → AI**
-5. Parse score / verdict into SQLite
+5. Parse score / verdict into SQLite, then clamp years shortfalls to Skip and missing required skills below Apply
 
 ### 5. Apply
 
@@ -157,7 +157,7 @@ Guided tours (driver.js) cover dock, Pipeline, Discover, Profile, and Apply; rep
 
 ## Customizing
 
-1. **Fit / eval prompts** — `vendor/career-ops-overlay/modes/px-fit.md` (etc.), then `npm run sync:career-ops`
+1. **Fit / eval prompts** — `vendor/career-ops-overlay/modes/px-fit.md` (years shortfalls Skip; required skills need work evidence), then `npm run sync:career-ops`
 2. **Scan** — bridge flags + Discover job preferences; bump the Career Ops pin for upstream scanner changes ([CAREER_OPS.md](./CAREER_OPS.md))
 3. **UI** — `src/`
 4. **Bridge APIs** — `bridge/`, wired from `bridge/server.mjs`
