@@ -375,4 +375,55 @@ describe("getJobDetail cache", () => {
       (err) => err.status === 404,
     );
   });
+
+  it("resolves freehire go URLs before Career Ops fetches the JD", async () => {
+    db.ingestOfferToInbox({
+      url: "https://freehire.me/api/v1/go/role-acme",
+      company: "Acme",
+      role: "Engineer",
+      labels: { source: "freehire", freehireSlug: "role-acme" },
+      externalIds: { freehireSlug: "role-acme" },
+    });
+    const job = db.listInboxJobs()[0];
+    const seen = [];
+    const detail = await jd.getJobDetail(job.id, {
+      extractComp: null,
+      resolveUrl: async (url) => {
+        assert.equal(url, job.url);
+        return "https://jobs.ashbyhq.com/acme/role-acme";
+      },
+      fetcher: async (url) => {
+        seen.push(url);
+        return { state: "ok", text: GREENHOUSE_STYLE, source: "fetch-jd" };
+      },
+    });
+    assert.deepEqual(seen, ["https://jobs.ashbyhq.com/acme/role-acme"]);
+    assert.equal(detail.state, "ok");
+    assert.equal(detail.source, "fetch-jd");
+    assert.equal(jd.getCachedJdText(job.id)?.includes("payments platform"), true);
+  });
+
+  it("retries a cached freehire miss that was fetched from the go URL", async () => {
+    db.ingestOfferToInbox({
+      url: "https://freehire.me/api/v1/go/retry-acme",
+      company: "Acme",
+      role: "Engineer",
+      labels: { source: "freehire", freehireSlug: "retry-acme" },
+      externalIds: { freehireSlug: "retry-acme" },
+    });
+    const job = db.listInboxJobs()[0];
+    db.upsertJobDetailRow(job.id, { state: "miss" });
+    let calls = 0;
+    const detail = await jd.getJobDetail(job.id, {
+      extractComp: null,
+      resolveUrl: async () => "https://jobs.lever.co/acme/retry-acme",
+      fetcher: async (url) => {
+        calls += 1;
+        assert.equal(url, "https://jobs.lever.co/acme/retry-acme");
+        return { state: "ok", text: GREENHOUSE_STYLE, source: "fetch-jd" };
+      },
+    });
+    assert.equal(calls, 1);
+    assert.equal(detail.state, "ok");
+  });
 });

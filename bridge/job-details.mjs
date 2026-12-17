@@ -1,9 +1,11 @@
 /**
  * Job detail (JD) support for the Jobs side panel.
  *
- * - `getJobDetail` lazily fetches the job description through career-ops-ref's
- *   `fetch-jd.mjs` (ATS public APIs, JSON-LD fallback), parses it, and caches
- *   the result in the `job_details` table.
+ * - `getJobDetail` lazily fetches the job description through Career Ops:
+ *   `fetch-jd.mjs` (ATS public APIs, JSON-LD fallback), then
+ *   `browser-extract.mjs --mode jd` when that misses. Freehire listings are
+ *   resolved from the freehire go URL to the employer posting first; freehire's
+ *   own description HTML is never used. Results are cached in `job_details`.
  * - `parseJd` turns plain JD text into labelled sections + fact chips. It is
  *   deliberately conservative: a line is only treated as a section heading when
  *   the WHOLE line matches a known heading phrase, anything unrecognised stays
@@ -22,6 +24,11 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { codeRoot, dataRoot } from "./paths.mjs";
 import { getJobDetailRow, listInboxJobs, upsertJobDetailRow } from "./db.mjs";
+import {
+  isFreehireHost,
+  isLinkedInHost,
+  jdFetchUrlForJob,
+} from "./freehire-jd.mjs";
 
 export const SECTION_LABELS = {
   overview: "Overview",
@@ -44,6 +51,10 @@ const LIST_LIKE = new Set([
 ]);
 
 const FETCH_TIMEOUT_MS = 45_000;
+const BROWSER_FETCH_TIMEOUT_MS = 40_000;
+const JD_TEXT_CAP = 20_000;
+/** Cached misses from the old freehire-go fetch are retried immediately. */
+const CAREER_OPS_MISS_PREFIX = "career-ops:";
 /** A cached miss is retried after this long (misses are often transient). */
 export const MISS_TTL_MS = 10 * 60 * 1000;
 const MAX_TEXT = 60_000;
@@ -786,12 +797,108 @@ export function fetchJdViaScript(url) {
           evidence: stdout.replace(/^CLOSED_POSTING\s*/, "").trim().slice(0, 300),
         });
       } else if (exitCode === 0 && stdout.trim()) {
-        done({ state: "ok", text: stdout });
+        done({ state: "ok", text: stdout, source: "fetch-jd" });
       } else {
         done({ state: "miss" });
       }
     });
   });
+}
+
+/**
+ * Career Ops browser JD reader. Used when fetch-jd misses, matching Career Ops'
+ * own API-then-browser path. LinkedIn is left to the Career Ops LinkedIn guard.
+ * @param {string} url
+ * @returns {Promise<{ state: "ok" | "miss" | "closed", text?: string, evidence?: string, source?: string }>}
+ */
+export function fetchJdViaBrowserExtract(url) {
+  if (isLinkedInHost(url)) {
+    return Promise.resolve({ state: "miss", evidence: "linkedin" });
+  }
+  const code = codeRoot();
+  const script = join(code, "browser-extract.mjs");
+  return new Promise((resolve) => {
+    let settled = false;
+    const done = (v) => {
+      if (settled) return;
+      settled = true;
+      resolve(v);
+    };
+    let child;
+    try {
+      child = spawn(
+        process.execPath,
+        [
+          script,
+          url,
+          "--mode",
+          "jd",
+          "--max-chars",
+          String(JD_TEXT_CAP),
+          "--timeout",
+          "20000",
+        ],
+        {
+          cwd: code,
+          env: {
+            ...process.env,
+            CAREER_OPS_ROOT: dataRoot(),
+            CAREER_OPS_CODE_ROOT: code,
+          },
+          stdio: ["ignore", "pipe", "pipe"],
+        },
+      );
+    } catch {
+      done({ state: "miss" });
+      return;
+    }
+    let stdout = "";
+    const timer = setTimeout(() => {
+      child.kill("SIGKILL");
+      done({ state: "miss", evidence: "timeout" });
+    }, BROWSER_FETCH_TIMEOUT_MS);
+    child.stdout.on("data", (c) => {
+      stdout += c.toString("utf8");
+    });
+    child.stderr.on("data", () => {});
+    child.on("error", () => {
+      clearTimeout(timer);
+      done({ state: "miss" });
+    });
+    child.on("close", (exitCode) => {
+      clearTimeout(timer);
+      if (exitCode !== 0) {
+        done({ state: "miss" });
+        return;
+      }
+      try {
+        const parsed = JSON.parse(stdout);
+        const text = typeof parsed?.text === "string" ? parsed.text.trim() : "";
+        if (text) {
+          done({ state: "ok", text, source: "browser-extract" });
+          return;
+        }
+      } catch {
+        // Fall through to miss.
+      }
+      done({ state: "miss" });
+    });
+  });
+}
+
+/**
+ * Career Ops JD retrieval: ATS/API first, then the browser reader.
+ * @param {string} url
+ */
+export async function fetchJdViaCareerOps(url) {
+  const primary = await fetchJdViaScript(url);
+  if (primary.state === "ok" || primary.state === "closed") return primary;
+  const browser = await fetchJdViaBrowserExtract(url);
+  if (browser.state === "ok" || browser.state === "closed") return browser;
+  return {
+    state: "miss",
+    evidence: browser.evidence || primary.evidence || null,
+  };
 }
 
 let compExtractorPromise = null;
@@ -826,7 +933,8 @@ function toClient(row) {
  * @param {number | string} jobId
  * @param {{
  *   refresh?: boolean,
- *   fetcher?: (url: string) => Promise<{ state: string, text?: string, evidence?: string }>,
+ *   fetcher?: (url: string) => Promise<{ state: string, text?: string, evidence?: string, source?: string }>,
+ *   resolveUrl?: (url: string) => Promise<string>,
  *   extractComp?: ((t: string) => any) | null,
  *   missTtlMs?: number,
  * }} [opts]
@@ -843,7 +951,14 @@ export async function getJobDetail(jobId, opts = {}) {
   const cached = getJobDetailRow(id);
   if (cached && !opts.refresh) {
     const age = Date.now() - new Date(cached.fetchedAt).getTime();
-    if (cached.state !== "miss" || age < (opts.missTtlMs ?? MISS_TTL_MS)) {
+    const staleFreehireMiss =
+      cached.state === "miss" &&
+      isFreehireHost(job.url) &&
+      !String(cached.evidence || "").startsWith(CAREER_OPS_MISS_PREFIX);
+    if (
+      !staleFreehireMiss &&
+      (cached.state !== "miss" || age < (opts.missTtlMs ?? MISS_TTL_MS))
+    ) {
       return toClient(cached);
     }
   }
@@ -852,8 +967,12 @@ export async function getJobDetail(jobId, opts = {}) {
   if (running) return running;
 
   const work = (async () => {
-    const fetcher = opts.fetcher || fetchJdViaScript;
-    const res = await fetcher(job.url);
+    const fetcher = opts.fetcher || fetchJdViaCareerOps;
+    const fetchUrl = await jdFetchUrlForJob(job, { resolveUrl: opts.resolveUrl });
+    const res = await fetcher(fetchUrl);
+    const missEvidence = `${CAREER_OPS_MISS_PREFIX}${fetchUrl}${
+      res.evidence ? ` ${res.evidence}` : ""
+    }`.slice(0, 300);
     if (res.state === "ok" && res.text) {
       const extractComp =
         opts.extractComp === undefined ? await loadCompExtractor() : opts.extractComp;
@@ -867,7 +986,7 @@ export async function getJobDetail(jobId, opts = {}) {
           jdText: parsed.text,
           sections: parsed.sections,
           facts: parsed.facts,
-          source: "fetch-jd",
+          source: res.source || "fetch-jd",
         });
         return toClient(getJobDetailRow(id));
       }
@@ -875,11 +994,11 @@ export async function getJobDetail(jobId, opts = {}) {
     if (res.state === "closed") {
       upsertJobDetailRow(id, {
         state: "closed",
-        source: "fetch-jd",
+        source: res.source || "fetch-jd",
         evidence: res.evidence || null,
       });
     } else {
-      upsertJobDetailRow(id, { state: "miss", evidence: res.evidence || null });
+      upsertJobDetailRow(id, { state: "miss", evidence: missEvidence });
     }
     return toClient(getJobDetailRow(id));
   })().finally(() => inflight.delete(id));
