@@ -16,7 +16,7 @@ const MAX_BACKUP_BYTES = 1024 ** 3;
 const RESTORE_MARKER = "last_backup_restore";
 const FIXED_FILES = [
   "cv.md", "config/profile.yml", "modes/_profile.md", "modes/_custom.md",
-  "data/cv-master.json", "data/scan-runs.tsv", "data/portal-health.tsv",
+  "data/cv-master.json", "data/skill-inventory.json", "data/scan-runs.tsv", "data/portal-health.tsv",
   "data/dead-boards.tsv", "data/empty-boards.tsv",
 ];
 const DIRECTORIES = ["data/cvs", "data/resume", "reports", "covers", "jds", "imports", "output", "batch"];

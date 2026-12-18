@@ -189,6 +189,7 @@ export async function resetData(scope) {
     await rm(join(dataDir(), "resume"), { recursive: true, force: true });
     // The master CV is part of who you are, so it goes with the profile.
     await rm(join(dataDir(), "cv-master.json"), { force: true });
+    await rm(join(dataDir(), "skill-inventory.json"), { force: true });
     // Assistant memory and chat belong to the profile.
     db.exec("DELETE FROM ai_memory; DELETE FROM ai_messages;");
     return { scope };
