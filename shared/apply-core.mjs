@@ -20,8 +20,9 @@ export class ApplyError extends Error {
 // they must be fully self-contained (no closures over module scope).
 // ---------------------------------------------------------------------------
 
-/** Mark and describe fillable form fields + the submit control. */
-export function scanApplicationForm(maxFields) {
+/** Mark and describe fillable form fields + the submit control.
+ *  When `rootSelector` is set (e.g. an Easy Apply modal), only scan inside it. */
+export function scanApplicationForm(maxFields, rootSelector) {
   const clean = (s) =>
     String(s == null ? "" : s)
       .replace(/\s+/g, " ")
@@ -38,6 +39,11 @@ export function scanApplicationForm(maxFields) {
     if (st.display === "none" || st.visibility === "hidden") return false;
     return el.getClientRects().length > 0;
   };
+  const root =
+    (typeof rootSelector === "string" &&
+      rootSelector &&
+      document.querySelector(rootSelector)) ||
+    document;
   const labelOf = (el) => {
     const ids = el.getAttribute("aria-labelledby");
     if (ids) {
@@ -112,7 +118,7 @@ export function scanApplicationForm(maxFields) {
   const fields = [];
   const seenRadio = new Map();
   const els = Array.from(
-    document.querySelectorAll('input,select,textarea,[role="combobox"]'),
+    root.querySelectorAll('input,select,textarea,[role="combobox"]'),
   );
   for (const el of els) {
     if (fields.length >= maxFields) break;
@@ -234,23 +240,30 @@ export function scanApplicationForm(maxFields) {
     fields.push(f);
   }
 
-  // Submit control: prefer one inside the first field's form.
+  // Submit control: prefer one inside the first field's form / scan root.
   let submit = null;
-  const firstEl = document.querySelector("[data-px-field]");
-  const scope = (firstEl && firstEl.form) || document;
-  const SUBMIT_RE = /^(submit|send|apply|finish|complete)\b|submit application|send application/i;
+  const firstEl = root.querySelector("[data-px-field]");
+  const scope = (firstEl && firstEl.form) || root;
+  const SUBMIT_RE =
+    /^(submit|send|apply|finish|complete)\b|submit application|send application|review your application/i;
+  const NEXT_RE = /^(next|continue|review)\b/i;
   const cands = Array.from(
     scope.querySelectorAll("button, input[type=submit], input[type=button], [role=button]"),
   ).filter((b) => isVisible(b) && !b.disabled);
+  const controlLabel = (b) =>
+    clean(b.innerText || b.textContent || b.value || b.getAttribute("aria-label"));
+  // Prefer a final Submit over Next/Continue when both exist (Easy Apply last step).
   let btn =
+    cands.find((b) => SUBMIT_RE.test(controlLabel(b))) ||
     cands.find(
       (b) =>
         (b.tagName === "BUTTON" && (b.getAttribute("type") || "submit").toLowerCase() === "submit") ||
         (b.tagName === "INPUT" && b.getAttribute("type") === "submit"),
-    ) || cands.find((b) => SUBMIT_RE.test(clean(b.innerText || b.value || b.getAttribute("aria-label"))));
+    ) ||
+    cands.find((b) => NEXT_RE.test(controlLabel(b)));
   if (btn) {
     btn.setAttribute("data-px-submit", "1");
-    submit = clean(btn.innerText || btn.value || btn.getAttribute("aria-label")) || "Submit";
+    submit = controlLabel(btn) || "Submit";
   }
 
   return {
@@ -259,6 +272,145 @@ export function scanApplicationForm(maxFields) {
     title: document.title || "",
     url: location.href,
     viewport: { w: window.innerWidth || 1280, h: window.innerHeight || 720 },
+    rootSelector: rootSelector || null,
+  };
+}
+
+/**
+ * Find the LinkedIn Easy Apply modal (or similar role=dialog with apply fields).
+ * Tags it with data-px-easy-root and returns a selector, or null.
+ */
+export function findEasyApplyModal() {
+  const isVisible = (el) => {
+    const st = window.getComputedStyle(el);
+    if (st.display === "none" || st.visibility === "hidden") return false;
+    return el.getClientRects().length > 0;
+  };
+  document.querySelectorAll("[data-px-easy-root]").forEach((n) => n.removeAttribute("data-px-easy-root"));
+  const selectors = [
+    ".jobs-easy-apply-modal",
+    ".jobs-easy-apply-content",
+    '[data-test-modal-id*="easy-apply" i]',
+    ".artdeco-modal.jobs-easy-apply-modal",
+  ];
+  let modal = null;
+  for (const sel of selectors) {
+    const hit = Array.from(document.querySelectorAll(sel)).find(isVisible);
+    if (hit) {
+      modal = hit;
+      break;
+    }
+  }
+  if (!modal) {
+    modal = Array.from(document.querySelectorAll('[role="dialog"], .artdeco-modal'))
+      .filter(isVisible)
+      .find((el) => {
+        const t = `${el.getAttribute("aria-label") || ""} ${el.textContent || ""}`.slice(0, 2000);
+        return /easy apply|contact info|resume|submit application/i.test(t);
+      });
+  }
+  if (!modal) return null;
+  modal.setAttribute("data-px-easy-root", "1");
+  return "[data-px-easy-root]";
+}
+
+/**
+ * Tag Next / Continue / Review inside the Easy Apply modal (not final Submit).
+ * Returns { kind: 'next'|'review'|null, label }.
+ */
+export function findEasyApplyAdvance() {
+  const clean = (s) => String(s == null ? "" : s).replace(/\s+/g, " ").trim();
+  const isVisible = (el) => {
+    const st = window.getComputedStyle(el);
+    if (st.display === "none" || st.visibility === "hidden") return false;
+    return el.getClientRects().length > 0;
+  };
+  document.querySelectorAll("[data-px-easy-next]").forEach((n) => n.removeAttribute("data-px-easy-next"));
+  const root =
+    document.querySelector("[data-px-easy-root]") ||
+    document.querySelector(".jobs-easy-apply-modal") ||
+    document.querySelector('[role="dialog"]');
+  if (!root) return { kind: null, label: null };
+  const cands = Array.from(
+    root.querySelectorAll("button, input[type=button], [role=button]"),
+  ).filter((b) => isVisible(b) && !b.disabled);
+  const labelOf = (b) => clean(b.innerText || b.textContent || b.value || b.getAttribute("aria-label"));
+  // Do not treat final submit as "advance".
+  const FINAL_RE = /submit application|^submit$|finish|done applying/i;
+  const review = cands.find((b) => /^review\b/i.test(labelOf(b)) && !FINAL_RE.test(labelOf(b)));
+  const next = cands.find((b) => /^(next|continue)\b/i.test(labelOf(b)));
+  const el = review || next;
+  if (!el) return { kind: null, label: null };
+  el.setAttribute("data-px-easy-next", "1");
+  return {
+    kind: review ? "review" : "next",
+    label: labelOf(el),
+  };
+}
+
+/** Detect LinkedIn / Google login walls that block the apply form. */
+export function detectApplyGate() {
+  const clean = (s) => String(s == null ? "" : s).replace(/\s+/g, " ").trim();
+  const isVisible = (el) => {
+    const st = window.getComputedStyle(el);
+    if (st.display === "none" || st.visibility === "hidden") return false;
+    return el.getClientRects().length > 0;
+  };
+  const url = String(location.href || "");
+  const host = String(location.hostname || "").toLowerCase();
+  const path = String(location.pathname || "").toLowerCase();
+
+  let reason = null;
+  if (
+    host.includes("accounts.google.com") ||
+    host.includes("account.google.com") ||
+    (host.endsWith("google.com") && /oauth|signin|servicelogin/i.test(path + url))
+  ) {
+    reason = "google";
+  } else if (
+    (host.includes("linkedin.com") &&
+      (/\/(login|uas|checkpoint|signup)/i.test(path) ||
+        /[?&]session_redirect=/i.test(url) ||
+        /authwall/i.test(path + url))) ||
+    (host.includes("linkedin.com") &&
+      Array.from(document.querySelectorAll("a, button, [role=button]"))
+        .filter(isVisible)
+        .some((el) =>
+          /sign in|log in|continue with google|sign in with google/i.test(
+            clean(el.innerText || el.textContent || el.getAttribute("aria-label")),
+          ),
+        ) &&
+      !document.querySelector(
+        ".jobs-easy-apply-modal, .jobs-apply-button, [data-px-easy-root], form input[type=email], form input[name=email]",
+      ))
+  ) {
+    reason = "linkedin";
+  } else {
+    const signIn = Array.from(document.querySelectorAll("a, button, [role=button]"))
+      .filter(isVisible)
+      .find((el) =>
+        /^(sign in|log in|continue with google|sign in with google)\b/i.test(
+          clean(el.innerText || el.textContent || el.getAttribute("aria-label")),
+        ),
+      );
+    // Only treat as a gate when the page looks like an auth wall, not a job form.
+    if (
+      signIn &&
+      !document.querySelector("form input, form textarea, form select, [data-px-field]")
+    ) {
+      const body = clean(
+        (document.body && (document.body.innerText || document.body.textContent)) || "",
+      ).slice(0, 800);
+      if (/sign in|log in|join now|agree.*continue|welcome back/i.test(body)) {
+        reason = host.includes("linkedin") ? "linkedin" : "login";
+      }
+    }
+  }
+
+  return {
+    needsLogin: Boolean(reason),
+    reason,
+    url,
   };
 }
 
@@ -267,25 +419,73 @@ export function findApplyEntry() {
   const clean = (s) => String(s == null ? "" : s).replace(/\s+/g, " ").trim();
   const APPLY_RE =
     /^(apply( now| today| for this (job|role|position)| to this (job|role|position))?|start (your )?application|i.?m interested|i am interested)\b/i;
+  const EASY_RE = /easy apply/i;
+  const COMPANY_RE =
+    /apply on company (site|website)|apply on (the )?company|company website|external apply|apply externally/i;
   const isVisible = (el) => {
     const st = window.getComputedStyle(el);
     if (st.display === "none" || st.visibility === "hidden") return false;
     return el.getClientRects().length > 0;
   };
+  const labelOf = (c) =>
+    clean(
+      c.innerText ||
+        c.textContent ||
+        c.getAttribute("aria-label") ||
+        c.getAttribute("title") ||
+        "",
+    );
+
   const frame = Array.from(document.querySelectorAll("iframe[src]"))
     .map((f) => f.src)
     .find((s) =>
-      /greenhouse\.io|lever\.co|ashbyhq\.com|workable\.com|smartrecruiters\.com|myworkdayjobs\.com/i.test(s),
+      /greenhouse\.io|lever\.co|ashbyhq\.com|workable\.com|smartrecruiters\.com|myworkdayjobs\.com/i.test(
+        s,
+      ),
     );
   const cands = Array.from(document.querySelectorAll("a, button, [role=button]")).filter(isVisible);
-  const el = cands.find((c) =>
-    APPLY_RE.test(clean(c.innerText || c.getAttribute("aria-label") || c.getAttribute("title"))),
+
+  const easy = cands.find(
+    (c) =>
+      EASY_RE.test(labelOf(c)) ||
+      /jobs-apply-button|easy-apply/i.test(c.className || "") ||
+      /easy apply/i.test(c.getAttribute("aria-label") || ""),
   );
+  if (easy) {
+    easy.setAttribute("data-px-apply", "1");
+    return {
+      frameSrc: frame || null,
+      href: easy.tagName === "A" ? easy.href : null,
+      hasControl: true,
+      kind: "easy_apply",
+    };
+  }
+
+  const company = cands.find((c) => {
+    const lab = labelOf(c);
+    if (COMPANY_RE.test(lab)) return true;
+    if (c.tagName === "A" && c.href && !/linkedin\.com/i.test(c.href) && APPLY_RE.test(lab)) {
+      return true;
+    }
+    return false;
+  });
+  if (company) {
+    company.setAttribute("data-px-apply", "1");
+    return {
+      frameSrc: frame || null,
+      href: company.tagName === "A" ? company.href : null,
+      hasControl: true,
+      kind: "company_site",
+    };
+  }
+
+  const el = cands.find((c) => APPLY_RE.test(labelOf(c)));
   if (el) el.setAttribute("data-px-apply", "1");
   return {
     frameSrc: frame || null,
     href: el && el.tagName === "A" ? el.href : null,
     hasControl: Boolean(el),
+    kind: el ? "apply" : null,
   };
 }
 
@@ -320,6 +520,72 @@ export function readSubmitOutcome() {
 // ---------------------------------------------------------------------------
 
 /** @param {string} url */
+/** Pure helper: login / OAuth URL that blocks applying (for tests + callers). */
+export function isApplyLoginGateUrl(url) {
+  try {
+    const u = new URL(String(url || ""));
+    const host = u.hostname.toLowerCase();
+    const path = u.pathname.toLowerCase();
+    const href = u.href.toLowerCase();
+    if (
+      host.includes("accounts.google.com") ||
+      host.includes("account.google.com") ||
+      (host.endsWith("google.com") && /oauth|signin|servicelogin/i.test(path + href))
+    ) {
+      return true;
+    }
+    if (
+      host.includes("linkedin.com") &&
+      (/\/(login|uas|checkpoint|signup)/i.test(path) ||
+        /[?&]session_redirect=/i.test(href) ||
+        /authwall/i.test(path + href))
+    ) {
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Pure helper: classify an apply control from its text / aria / href.
+ * @returns {'easy_apply'|'company_site'|'apply'|null}
+ */
+export function classifyApplyControl({ text, ariaLabel, href, className } = {}) {
+  const lab = String(text || ariaLabel || "")
+    .replace(/\s+/g, " ")
+    .trim();
+  const cls = String(className || "");
+  if (/easy apply/i.test(lab) || /jobs-apply-button|easy-apply/i.test(cls)) {
+    return "easy_apply";
+  }
+  if (
+    /apply on company (site|website)|apply on (the )?company|company website|external apply|apply externally/i.test(
+      lab,
+    )
+  ) {
+    return "company_site";
+  }
+  if (
+    href &&
+    !/linkedin\.com/i.test(String(href)) &&
+    /^(apply( now| today| for this (job|role|position)| to this (job|role|position))?|start (your )?application)\b/i.test(
+      lab,
+    )
+  ) {
+    return "company_site";
+  }
+  if (
+    /^(apply( now| today| for this (job|role|position)| to this (job|role|position))?|start (your )?application|i.?m interested|i am interested)\b/i.test(
+      lab,
+    )
+  ) {
+    return "apply";
+  }
+  return null;
+}
+
 export function assertHttpUrl(url) {
   let u;
   try {

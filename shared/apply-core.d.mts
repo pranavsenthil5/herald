@@ -24,6 +24,7 @@ export type ScanResult = {
   title: string;
   url: string;
   viewport: { w: number; h: number };
+  rootSelector?: string | null;
 };
 
 export type SubmitOutcome = { url: string; text: string; invalid: string[] };
@@ -45,13 +46,34 @@ export type FillIssue = {
   field?: string;
 };
 
-export function scanApplicationForm(maxFields: number): ScanResult;
-export function findApplyEntry(): {
+export type ApplyEntry = {
   frameSrc: string | null;
   href: string | null;
   hasControl: boolean;
+  kind?: "easy_apply" | "company_site" | "apply" | null;
 };
+
+export type ApplyGate = {
+  needsLogin: boolean;
+  reason: string | null;
+  url: string;
+};
+
+export type ApplyControlKind = "easy_apply" | "company_site" | "apply" | null;
+
+export function scanApplicationForm(maxFields: number, rootSelector?: string | null): ScanResult;
+export function findEasyApplyModal(): string | null;
+export function findEasyApplyAdvance(): { kind: "next" | "review" | null; label: string | null };
+export function detectApplyGate(): ApplyGate;
+export function findApplyEntry(): ApplyEntry;
 export function readSubmitOutcome(): SubmitOutcome;
+export function isApplyLoginGateUrl(url: string): boolean;
+export function classifyApplyControl(p?: {
+  text?: string;
+  ariaLabel?: string;
+  href?: string;
+  className?: string;
+}): ApplyControlKind;
 export function assertHttpUrl(url: string): string;
 export function fieldStableKey(f: { kind?: string; name?: string; label?: string }): string;
 export function intendedByIndex(

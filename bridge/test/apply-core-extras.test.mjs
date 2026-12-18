@@ -1,12 +1,39 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  classifyApplyControl,
   fieldStableKey,
   intendedByIndex,
+  isApplyLoginGateUrl,
   isResumeLabel,
   pickComboboxOption,
 } from "../../shared/apply-core.mjs";
 import { normalizePlanAnswers } from "../apply-plan.mjs";
+
+test("isApplyLoginGateUrl detects Google and LinkedIn auth walls", () => {
+  assert.equal(isApplyLoginGateUrl("https://accounts.google.com/o/oauth2/v2/auth?client_id=x"), true);
+  assert.equal(isApplyLoginGateUrl("https://www.linkedin.com/login"), true);
+  assert.equal(isApplyLoginGateUrl("https://www.linkedin.com/checkpoint/lg/login"), true);
+  assert.equal(isApplyLoginGateUrl("https://www.linkedin.com/jobs/view/123"), false);
+  assert.equal(isApplyLoginGateUrl("https://boards.greenhouse.io/acme/jobs/1"), false);
+  assert.equal(isApplyLoginGateUrl("not a url"), false);
+});
+
+test("classifyApplyControl prefers Easy Apply then company site", () => {
+  assert.equal(classifyApplyControl({ text: "Easy Apply" }), "easy_apply");
+  assert.equal(
+    classifyApplyControl({ ariaLabel: "Easy Apply to Software Engineer", className: "jobs-apply-button" }),
+    "easy_apply",
+  );
+  assert.equal(classifyApplyControl({ text: "Apply on company website" }), "company_site");
+  assert.equal(
+    classifyApplyControl({ text: "Apply", href: "https://boards.greenhouse.io/acme/jobs/1" }),
+    "company_site",
+  );
+  assert.equal(classifyApplyControl({ text: "Apply now", href: "https://www.linkedin.com/jobs/view/1" }), "apply");
+  assert.equal(classifyApplyControl({ text: "Save" }), null);
+});
+
 
 test("pickComboboxOption prefers exact match and rejects ambiguous substrings", () => {
   assert.equal(pickComboboxOption(["United States", "Australia"], "United States"), 0);
