@@ -8,6 +8,7 @@ import { getCvText } from "./assistant/cv-text.mjs";
 import { buildCv, cvContactRev, rebuildCv, refreshSavedCvs, saveGeneratedCv, staleCvIds } from "./cv-build.mjs";
 import { importMasterFromCv } from "./cv-import.mjs";
 import { isMasterEmpty, masterRev, normalizeMaster, readMaster, seedMasterFromProfile, writeMaster } from "./cv-master.mjs";
+import { readInventory, writeInventory } from "./skill-inventory.mjs";
 import { defaultRecipe } from "./cv-recipe.mjs";
 import { CvError, listCvs } from "./cvs.mjs";
 import { getEvaluateSettings } from "./evaluate.mjs";
@@ -42,6 +43,20 @@ async function masterState() {
  */
 export async function handleCvStudio({ req, res, path, readJson, send }) {
   const method = req.method;
+
+  if (path === "/api/cv/skills") {
+    if (method === "GET") {
+      const state = await readInventory();
+      send(res, 200, state);
+      return true;
+    }
+    if (method === "PUT") {
+      const body = await readJson(req);
+      const inventory = await writeInventory(body?.inventory ?? body);
+      send(res, 200, { inventory, exists: true });
+      return true;
+    }
+  }
 
   if (path === "/api/cv/master") {
     if (method === "GET") {

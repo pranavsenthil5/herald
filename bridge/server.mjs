@@ -29,6 +29,7 @@ import {
 } from "./scan-runner.mjs";
 import { listRunningActivities } from "./running.mjs";
 import { handleLogoRequest } from "./logo.mjs";
+import { handleTechLogoRequest } from "./tech-logo.mjs";
 import { getJobDetail } from "./job-details.mjs";
 import { applyManager, ApplyError } from "./apply-session.mjs";
 import { planApplyAnswers } from "./apply-plan.mjs";
@@ -314,6 +315,23 @@ const server = http.createServer(async (req, res) => {
       if (result.status === 200 && result.body) {
         res.writeHead(200, {
           "Content-Type": result.contentType || "image/png",
+          "Cache-Control": "public, max-age=604800",
+          "Access-Control-Allow-Origin": "*",
+        });
+        res.end(result.body);
+        return;
+      }
+      send(res, result.status || 404, result.message || "no logo");
+      return;
+    }
+
+    if (req.method === "GET" && path === "/api/tech-logo") {
+      const result = await handleTechLogoRequest({
+        slug: url.searchParams.get("slug") || "",
+      });
+      if (result.status === 200 && result.body) {
+        res.writeHead(200, {
+          "Content-Type": result.contentType || "image/svg+xml",
           "Cache-Control": "public, max-age=604800",
           "Access-Control-Allow-Origin": "*",
         });
