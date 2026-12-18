@@ -67,6 +67,16 @@ const TWO_FIELDS = [
   field({ index: 1, kind: "email", label: "Email", name: "email", required: true }),
 ];
 
+/** jsdom returns empty client rects; page helpers treat that as hidden. */
+function stubClientRects() {
+  Element.prototype.getClientRects = function getClientRects() {
+    return [{ x: 0, y: 0, width: 100, height: 24, top: 0, left: 0, bottom: 24, right: 100 }] as unknown as DOMRectList;
+  };
+  Element.prototype.getBoundingClientRect = function getBoundingClientRect() {
+    return { x: 0, y: 0, width: 100, height: 24, top: 0, left: 0, bottom: 24, right: 100, toJSON() {} } as DOMRect;
+  };
+}
+
 describe("buildCallScript / parseEvalResult", () => {
   it("keeps native <select> options even when role=combobox", () => {
     document.body.innerHTML = `
@@ -145,6 +155,60 @@ describe("buildCallScript / parseEvalResult", () => {
     const raw = JSON.stringify(window.eval(buildCallScript("scanApplicationForm", [80])));
     expect(parseEvalResult<{ fields: unknown[] }>(raw).fields).toEqual([]);
   });
+
+  it("findApplyEntry prefers Easy Apply over a generic Apply link", () => {
+    stubClientRects();
+    document.body.innerHTML = `
+      <a href="https://boards.greenhouse.io/acme/jobs/1">Apply</a>
+      <button class="jobs-apply-button" aria-label="Easy Apply">Easy Apply</button>
+    `;
+    const raw = JSON.stringify(window.eval(buildCallScript("findApplyEntry", [])));
+    const entry = parseEvalResult<{ kind: string; hasControl: boolean }>(raw);
+    expect(entry.kind).toBe("easy_apply");
+    expect(entry.hasControl).toBe(true);
+    expect(document.querySelector("[data-px-apply]")?.textContent).toMatch(/easy apply/i);
+  });
+
+  it("findApplyEntry classifies company-site apply links", () => {
+    stubClientRects();
+    document.body.innerHTML = `<a href="https://boards.greenhouse.io/acme/jobs/1">Apply on company website</a>`;
+    const raw = JSON.stringify(window.eval(buildCallScript("findApplyEntry", [])));
+    const entry = parseEvalResult<{ kind: string; href: string }>(raw);
+    expect(entry.kind).toBe("company_site");
+    expect(entry.href).toContain("greenhouse.io");
+  });
+
+  it("detectApplyGate recognizes a sign-in wall without form fields", () => {
+    stubClientRects();
+    document.body.innerHTML = `
+      <h1>Welcome Back</h1>
+      <button>Sign in</button>
+      <button>Continue with Google</button>
+    `;
+    const raw = JSON.stringify(window.eval(buildCallScript("detectApplyGate", [])));
+    const gate = parseEvalResult<{ needsLogin: boolean; reason: string | null }>(raw);
+    expect(gate.needsLogin).toBe(true);
+    expect(gate.reason).toBeTruthy();
+  });
+
+  it("scanApplicationForm scopes fields to an Easy Apply modal root", () => {
+    stubClientRects();
+    document.body.innerHTML = `
+      <input id="page-noise" name="search" />
+      <div class="jobs-easy-apply-modal" data-px-easy-root="1">
+        <label for="fn">First name</label>
+        <input id="fn" name="firstName" />
+        <button type="button">Next</button>
+      </div>
+    `;
+    const raw = JSON.stringify(
+      window.eval(buildCallScript("scanApplicationForm", [80, "[data-px-easy-root]"])),
+    );
+    const result = parseEvalResult<{ fields: { label: string }[]; submit: string | null }>(raw);
+    expect(result.fields.map((f) => f.label)).toEqual(["First name"]);
+    expect(result.submit).toMatch(/next/i);
+  });
+
 
   it("reports page-side exceptions instead of throwing in the page", () => {
     const raw = JSON.stringify(window.eval(buildCallScript("clickElement", ["][bad selector"])));
@@ -235,13 +299,82 @@ describe("createNativeApply", () => {
   it("reports no_form when nothing fillable is found", async () => {
     const { deps } = makeDeps((fn) => {
       if (fn === "scanApplicationForm") return scan([]);
-      if (fn === "findApplyEntry") return { frameSrc: null, href: null, hasControl: false };
+      if (fn === "findApplyEntry") return { frameSrc: null, href: null, hasControl: false, kind: null };
+      if (fn === "detectApplyGate") return { needsLogin: false, reason: null, url: "https://jobs.example.com/7" };
+      if (fn === "findEasyApplyModal") return null;
       return null;
     });
     const api = createNativeApply(deps);
     const session = await api.start({ url: "https://jobs.example.com/7", bounds: BOUNDS });
     expect(session.status).toBe("no_form");
-    expect(session.message).toMatch(/open the original/i);
+    expect(session.message).toMatch(/sign in or click through|open the original/i);
+    await api.close();
+  });
+
+  it("surfaces a LinkedIn login gate message instead of a generic no_form", async () => {
+    const { deps } = makeDeps((fn) => {
+      if (fn === "scanApplicationForm") return scan([]);
+      if (fn === "findApplyEntry") return { frameSrc: null, href: null, hasControl: false, kind: null };
+      if (fn === "detectApplyGate") {
+        return { needsLogin: true, reason: "linkedin", url: "https://www.linkedin.com/login" };
+      }
+      if (fn === "findEasyApplyModal") return null;
+      return null;
+    });
+    const api = createNativeApply(deps);
+    const session = await api.start({ url: "https://www.linkedin.com/jobs/view/1", bounds: BOUNDS });
+    expect(session.status).toBe("no_form");
+    expect(session.message).toMatch(/sign in to linkedin/i);
+    await api.close();
+  });
+
+  it("clicks Easy Apply and scans the modal", async () => {
+    let clicked = false;
+    const { deps, calls } = makeDeps((fn) => {
+      if (fn === "findEasyApplyModal") return clicked ? "[data-px-easy-root]" : null;
+      if (fn === "scanApplicationForm") return scan(clicked ? TWO_FIELDS : []);
+      if (fn === "findApplyEntry") {
+        return { frameSrc: null, href: null, hasControl: true, kind: "easy_apply" };
+      }
+      if (fn === "detectApplyGate") {
+        return { needsLogin: false, reason: null, url: "https://www.linkedin.com/jobs/view/1" };
+      }
+      if (fn === "clickElement") {
+        clicked = true;
+        return true;
+      }
+      return null;
+    });
+    const api = createNativeApply(deps);
+    const session = await api.start({ url: "https://www.linkedin.com/jobs/view/1", bounds: BOUNDS });
+    expect(calls.some((c) => c.fn === "clickElement" && c.args[0] === "[data-px-apply]")).toBe(true);
+    expect(session.status).toBe("ready");
+    expect(session.fields.map((f) => f.label)).toEqual(["First name", "Email"]);
+    await api.close();
+  });
+
+  it("follows a company-site apply link from LinkedIn", async () => {
+    let scans = 0;
+    const { deps, invoke } = makeDeps((fn) => {
+      if (fn === "scanApplicationForm") return scan(++scans > 10 ? TWO_FIELDS : []);
+      if (fn === "findApplyEntry") {
+        return {
+          frameSrc: null,
+          href: "https://boards.greenhouse.io/acme/jobs/99",
+          hasControl: true,
+          kind: "company_site",
+        };
+      }
+      if (fn === "detectApplyGate") return { needsLogin: false, reason: null, url: "x" };
+      if (fn === "findEasyApplyModal") return null;
+      return null;
+    });
+    const api = createNativeApply(deps);
+    const session = await api.start({ url: "https://www.linkedin.com/jobs/view/1", bounds: BOUNDS });
+    expect(invoke).toHaveBeenCalledWith("apply_navigate", {
+      url: "https://boards.greenhouse.io/acme/jobs/99",
+    });
+    expect(session.status).toBe("ready");
     await api.close();
   });
 
@@ -250,8 +383,15 @@ describe("createNativeApply", () => {
     const { deps, invoke } = makeDeps((fn) => {
       if (fn === "scanApplicationForm") return scan(++scans > 10 ? TWO_FIELDS : []);
       if (fn === "findApplyEntry") {
-        return { frameSrc: "https://boards.greenhouse.io/embed/job_app?for=acme", href: null, hasControl: false };
+        return {
+          frameSrc: "https://boards.greenhouse.io/embed/job_app?for=acme",
+          href: null,
+          hasControl: false,
+          kind: null,
+        };
       }
+      if (fn === "detectApplyGate") return { needsLogin: false, reason: null, url: "x" };
+      if (fn === "findEasyApplyModal") return null;
       return null;
     });
     const api = createNativeApply(deps);

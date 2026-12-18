@@ -67,6 +67,9 @@ const CORE_BODY = coreSource.replace(/^export /gm, "");
 const CORE_EXPORTS = [
   "scanApplicationForm",
   "findApplyEntry",
+  "findEasyApplyModal",
+  "findEasyApplyAdvance",
+  "detectApplyGate",
   "readSubmitOutcome",
   "applyFieldValue",
   "focusFieldElement",
@@ -79,6 +82,8 @@ const CORE_EXPORTS = [
   "closeOpenComboboxMenus",
   "readNativeSelectOptions",
 ] as const;
+
+const EASY_APPLY_STEPS = 8;
 
 function issuesFromVerify(v: VerifyFillResult): ApplyFillIssue[] {
   const out: ApplyFillIssue[] = [];
@@ -186,6 +191,8 @@ export function createNativeApply(deps: NativeDeps) {
     fillIssues: ApplyFillIssue[];
     /** Values we last wrote, keyed by fieldStableKey (survives rescan). */
     intended: Record<string, string>;
+    /** Selector for LinkedIn Easy Apply modal when active. */
+    easyRoot: string | null;
   };
 
   let counter = 0;
@@ -276,7 +283,25 @@ export function createNativeApply(deps: NativeDeps) {
         .filter((f) => f.combobox && f.options?.length)
         .map((f) => [fieldStableKey(f), f.options!] as const),
     );
-    const scan = await evalCore<ScanResult>("scanApplicationForm", MAX_FIELDS);
+    // Prefer the Easy Apply modal when present so job-page fields are ignored.
+    let root: string | null = st.easyRoot;
+    try {
+      const modal = await evalCore<string | null>("findEasyApplyModal");
+      if (modal) {
+        root = modal;
+        st.easyRoot = modal;
+      } else if (st.easyRoot) {
+        st.easyRoot = null;
+        root = null;
+      }
+    } catch {
+      /* keep prior root */
+    }
+    const scan = await evalCore<ScanResult>(
+      "scanApplicationForm",
+      MAX_FIELDS,
+      root || undefined,
+    );
     st.fields = scan.fields.map((raw) => {
       const f = toApplyField(raw);
       if (f.combobox && !(f.options && f.options.length)) {
@@ -323,31 +348,154 @@ export function createNativeApply(deps: NativeDeps) {
     await waitForLoad(before);
   }
 
+  async function detectLoginGate(st: State): Promise<boolean> {
+    try {
+      const gate = await evalCore<{ needsLogin: boolean; reason: string | null }>("detectApplyGate");
+      if (!gate?.needsLogin) return false;
+      st.status = "no_form";
+      st.message =
+        gate.reason === "google"
+          ? "Sign in with Google in the page (a sign-in window may open). Your session stays saved after you quit."
+          : gate.reason === "linkedin"
+            ? "Sign in to LinkedIn in the page (Google sign-in works here). Your session stays saved after you quit."
+            : "Sign in on the page to continue. Your session stays saved after you quit.";
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   async function reachForm(st: State) {
-    if (!(await waitForForm(st))) {
-      let entry = { frameSrc: null as string | null, href: null as string | null, hasControl: false };
-      try {
-        entry = await evalCore("findApplyEntry");
-      } catch {
-        /* ignore */
-      }
-      try {
-        if (entry.frameSrc && /^https?:/i.test(entry.frameSrc)) {
-          await navigate(entry.frameSrc);
-        } else if (entry.href && /^https?:/i.test(entry.href)) {
-          await navigate(entry.href);
-        } else if (entry.hasControl) {
-          await evalCore("clickElement", "[data-px-apply]");
-          await waitForLoad(finishedLoads, 3000);
+    if (await waitForForm(st)) return;
+    if (await detectLoginGate(st)) return;
+
+    type Entry = {
+      frameSrc: string | null;
+      href: string | null;
+      hasControl: boolean;
+      kind?: "easy_apply" | "company_site" | "apply" | null;
+    };
+    let entry: Entry = { frameSrc: null, href: null, hasControl: false, kind: null };
+    try {
+      entry = await evalCore<Entry>("findApplyEntry");
+    } catch {
+      /* ignore */
+    }
+    try {
+      if (entry.kind === "easy_apply" && entry.hasControl) {
+        await evalCore("clickElement", "[data-px-apply]");
+        // Easy Apply opens a modal — wait for it, not a full navigation.
+        for (let i = 0; i < FIELD_MAX_POLLS; i++) {
+          await deps.sleep(FIELD_POLL_MS);
+          try {
+            const modal = await evalCore<string | null>("findEasyApplyModal");
+            if (modal) {
+              st.easyRoot = modal;
+              break;
+            }
+          } catch {
+            /* keep polling */
+          }
         }
-      } catch {
-        /* fall through to the scan below */
+      } else if (entry.frameSrc && /^https?:/i.test(entry.frameSrc)) {
+        await navigate(entry.frameSrc);
+      } else if (entry.href && /^https?:/i.test(entry.href)) {
+        await navigate(entry.href);
+      } else if (entry.hasControl) {
+        await evalCore("clickElement", "[data-px-apply]");
+        await waitForLoad(finishedLoads, 3000);
       }
-      if (!(await waitForForm(st))) {
-        st.status = "no_form";
-        st.message =
-          "Couldn't find the application form automatically. Open the original posting to apply.";
+    } catch {
+      /* fall through to the scan below */
+    }
+
+    if (await waitForForm(st)) return;
+    if (await detectLoginGate(st)) return;
+
+    st.status = "no_form";
+    st.message =
+      "Couldn't find the application form automatically. Sign in or click through in the page, or open the original posting.";
+  }
+
+  /** After filling a step, click Easy Apply Next/Review (never final Submit). */
+  async function advanceEasyApply(st: State): Promise<boolean> {
+    if (!st.easyRoot) return false;
+    let advance: { kind: string | null; label: string | null } = { kind: null, label: null };
+    try {
+      advance = await evalCore("findEasyApplyAdvance");
+    } catch {
+      return false;
+    }
+    if (!advance.kind) return false;
+    try {
+      await evalCore("clickElement", "[data-px-easy-next]");
+    } catch {
+      return false;
+    }
+    await deps.sleep(FIELD_POLL_MS);
+    await rescan(st);
+    return true;
+  }
+
+  /**
+   * Single-pass rediscovery used by the refresh timer after login / SPA updates.
+   * Avoids the long waitForForm poll so the interval stays light.
+   */
+  async function rediscoverForm(st: State) {
+    try {
+      const modal = await evalCore<string | null>("findEasyApplyModal");
+      if (modal) st.easyRoot = modal;
+    } catch {
+      /* ignore */
+    }
+    try {
+      await rescan(st);
+    } catch {
+      return;
+    }
+    if (fillable(st.fields).length >= 1) {
+      st.status = "ready";
+      st.message = null;
+      return;
+    }
+    if (await detectLoginGate(st)) return;
+
+    type Entry = {
+      frameSrc: string | null;
+      href: string | null;
+      hasControl: boolean;
+      kind?: string | null;
+    };
+    let entry: Entry = { frameSrc: null, href: null, hasControl: false };
+    try {
+      entry = await evalCore<Entry>("findApplyEntry");
+    } catch {
+      return;
+    }
+    try {
+      if (entry.kind === "easy_apply" && entry.hasControl) {
+        await evalCore("clickElement", "[data-px-apply]");
+        await deps.sleep(FIELD_POLL_MS);
+        const modal = await evalCore<string | null>("findEasyApplyModal").catch(() => null);
+        if (modal) st.easyRoot = modal;
+        await rescan(st);
+      } else if (entry.frameSrc && /^https?:/i.test(entry.frameSrc)) {
+        await navigate(entry.frameSrc);
+        await rescan(st);
+      } else if (entry.href && /^https?:/i.test(entry.href)) {
+        await navigate(entry.href);
+        await rescan(st);
+      } else if (entry.hasControl) {
+        await evalCore("clickElement", "[data-px-apply]");
+        await deps.sleep(FIELD_POLL_MS);
+        await rescan(st);
       }
+    } catch {
+      return;
+    }
+    if (fillable(st.fields).length >= 1) {
+      st.status = "ready";
+      st.message = null;
     }
   }
 
@@ -430,6 +578,7 @@ export function createNativeApply(deps: NativeDeps) {
       fields: [],
       submitLabel: null,
       viewport: { w: 1280, h: 720 },
+      easyRoot: null,
       submitResult: null,
       fillIssues: [],
       intended: {},
@@ -535,9 +684,14 @@ export function createNativeApply(deps: NativeDeps) {
             st.status === "ready" && Boolean(st.submitLabel || st.fields.length > 0);
           const beforeUrl = st.pageUrl;
           await rescan(st);
-          if (st.status === "no_form" && fillable(st.fields).length >= 1) {
-            st.status = "ready";
-            st.message = null;
+          if (st.status === "no_form") {
+            if (fillable(st.fields).length >= 1) {
+              st.status = "ready";
+              st.message = null;
+            } else {
+              // After sign-in, try one lightweight rediscovery (no long poll).
+              await rediscoverForm(st);
+            }
           }
           await detectPageSubmit(st, beforeUrl, hadForm);
         } catch {
@@ -707,39 +861,68 @@ export function createNativeApply(deps: NativeDeps) {
     });
   }
 
-  /** Fill empty text-like fields from the saved profile. Never overwrites. */
+  /** Fill one Easy Apply / ATS step from the profile. Returns how many fields were set. */
+  async function fillCurrentStep(
+    st: State,
+    profile: Record<string, string>,
+  ): Promise<{ filled: number; failed: string[] }> {
+    let filled = 0;
+    const failed: string[] = [];
+    const targets = st.fields
+      .filter((f) => !f.value && f.kind !== "file" && f.kind !== "password")
+      .map((f) => ({
+        key: fieldStableKey(f),
+        index: f.index,
+        kind: f.kind,
+        label: f.label,
+        name: f.name,
+        options: f.options,
+        combobox: f.combobox,
+        value: f.value,
+        required: f.required,
+      }));
+    for (const t of targets) {
+      const v = matchProfileValue(t, profile);
+      if (!v) continue;
+      const live =
+        st.fields.find((f) => fieldStableKey(f) === t.key) ||
+        st.fields.find((f) => f.index === t.index) ||
+        (t as ApplyField);
+      try {
+        await applyValue(st, live, v);
+        filled += 1;
+      } catch (err) {
+        failed.push(t.label || t.name || String(t.index));
+        st.fillIssues = [
+          ...(st.fillIssues || []),
+          {
+            code: "fill-unverified",
+            message: `Couldn't set “${t.label || t.name || t.index}”: ${
+              err instanceof Error ? err.message : String(err)
+            }`,
+            field: t.label || undefined,
+          },
+        ];
+      }
+    }
+    return { filled, failed };
+  }
+
+  /** Fill empty text-like fields from the saved profile. Never overwrites.
+   *  For LinkedIn Easy Apply, advances Next/Review after each step (not Submit). */
   async function fillFromProfile(): Promise<ApplySession & { filled: number }> {
     const st = need();
     const profile = (await deps.getProfile()) as Record<string, string>;
     return enqueue(async () => {
       let filled = 0;
       const failed: string[] = [];
-      // Snapshot targets by stable key so a mid-fill remount doesn't skip them.
-      const targets = st.fields
-        .filter((f) => !f.value && f.kind !== "file" && f.kind !== "password")
-        .map((f) => ({ key: fieldStableKey(f), index: f.index, kind: f.kind, label: f.label, name: f.name, options: f.options, combobox: f.combobox, value: f.value, required: f.required }));
-      for (const t of targets) {
-        const v = matchProfileValue(t, profile);
-        if (!v) continue;
-        // Prefer the live field with the same identity after prior writes.
-        const live =
-          st.fields.find((f) => fieldStableKey(f) === t.key) ||
-          st.fields.find((f) => f.index === t.index) ||
-          (t as ApplyField);
-        try {
-          await applyValue(st, live, v);
-          filled += 1;
-        } catch (err) {
-          failed.push(t.label || t.name || String(t.index));
-          st.fillIssues = [
-            ...(st.fillIssues || []),
-            {
-              code: "fill-unverified",
-              message: `Couldn't set “${t.label || t.name || t.index}”: ${err instanceof Error ? err.message : String(err)}`,
-              field: t.label || undefined,
-            },
-          ];
-        }
+      for (let step = 0; step < EASY_APPLY_STEPS; step++) {
+        const round = await fillCurrentStep(st, profile);
+        filled += round.filled;
+        failed.push(...round.failed);
+        await rescan(st);
+        const advanced = await advanceEasyApply(st);
+        if (!advanced) break;
       }
       await rescan(st);
       await runVerify(st);

@@ -37,6 +37,8 @@ import {
   ApplyError,
   scanApplicationForm,
   findApplyEntry,
+  findEasyApplyModal,
+  detectApplyGate,
   readSubmitOutcome,
   assertHttpUrl,
   matchProfileValue,
@@ -232,7 +234,20 @@ export function createApplyManager(deps = {}) {
         .filter((f) => f.combobox && f.options?.length)
         .map((f) => [fieldStableKey(f), f.options]),
     );
-    const scan = await s.page.evaluate(scanApplicationForm, MAX_FIELDS);
+    let root = s.easyRoot || undefined;
+    try {
+      const modal = await s.page.evaluate(findEasyApplyModal);
+      if (modal) {
+        s.easyRoot = modal;
+        root = modal;
+      } else {
+        s.easyRoot = null;
+        root = undefined;
+      }
+    } catch {
+      /* keep prior */
+    }
+    const scan = await s.page.evaluate(scanApplicationForm, MAX_FIELDS, root);
     s.fields = scan.fields.map((f) => {
       const next = {
         ...f,
@@ -280,6 +295,23 @@ export function createApplyManager(deps = {}) {
     await s.page.goto(url, { waitUntil: "domcontentloaded", timeout: NAVIGATE_TIMEOUT_MS });
   }
 
+  async function detectLoginGate(s) {
+    try {
+      const gate = await s.page.evaluate(detectApplyGate);
+      if (!gate?.needsLogin) return false;
+      s.status = "no_form";
+      s.message =
+        gate.reason === "google"
+          ? "Sign in with Google in the page (a sign-in window may open). Your session stays saved after you quit."
+          : gate.reason === "linkedin"
+            ? "Sign in to LinkedIn in the page (Google sign-in works here). Your session stays saved after you quit."
+            : "Sign in on the page to continue. Your session stays saved after you quit.";
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   async function reachForm(s) {
     try {
       await gotoUrl(s, s.url);
@@ -289,16 +321,31 @@ export function createApplyManager(deps = {}) {
       return;
     }
     if (await waitForForm(s)) return;
+    if (await detectLoginGate(s)) return;
 
-    // No form yet: follow an embedded ATS frame or an Apply control.
-    let entry = { frameSrc: null, href: null, hasControl: false };
+    // No form yet: Easy Apply, company site, embedded ATS, or Apply control.
+    let entry = { frameSrc: null, href: null, hasControl: false, kind: null };
     try {
       entry = await s.page.evaluate(findApplyEntry);
     } catch {
       /* ignore */
     }
     try {
-      if (entry.frameSrc && /^https?:/i.test(entry.frameSrc)) {
+      if (entry.kind === "easy_apply" && entry.hasControl) {
+        await s.page.evaluate(() => document.querySelector("[data-px-apply]")?.click());
+        for (let i = 0; i < FIELD_MAX_POLLS; i++) {
+          await sleep(FIELD_POLL_MS);
+          try {
+            const modal = await s.page.evaluate(findEasyApplyModal);
+            if (modal) {
+              s.easyRoot = modal;
+              break;
+            }
+          } catch {
+            /* keep polling */
+          }
+        }
+      } else if (entry.frameSrc && /^https?:/i.test(entry.frameSrc)) {
         await gotoUrl(s, entry.frameSrc);
       } else if (entry.href && /^https?:/i.test(entry.href)) {
         await gotoUrl(s, entry.href);
@@ -309,10 +356,11 @@ export function createApplyManager(deps = {}) {
       /* fall through to the scan below */
     }
     if (await waitForForm(s)) return;
+    if (await detectLoginGate(s)) return;
 
     s.status = "no_form";
     s.message =
-      "Couldn't find the application form automatically. Open the original posting to apply.";
+      "Couldn't find the application form automatically. Sign in or click through in the page, or open the original posting.";
   }
 
   let startLock = Promise.resolve();
@@ -391,6 +439,7 @@ export function createApplyManager(deps = {}) {
       closePage: handle.close,
       status: "loading",
       message: null,
+      easyRoot: null,
       fields: [],
       submitLabel: null,
       viewport: { w: 1280, h: 720 },

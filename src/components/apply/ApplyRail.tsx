@@ -138,12 +138,18 @@ export function ApplyRail(props: ApplyRailProps) {
           {noForm ? (
             <div className="text-sm">
               <p className="font-medium">
-                {session?.status === "error" ? "Couldn't open the page." : "No application form found."}
+                {session?.status === "error"
+                  ? "Couldn't open the page."
+                  : /sign in/i.test(session?.message || "")
+                    ? "Sign in to continue"
+                    : "No application form found."}
               </p>
               {session?.message ? <p className="mt-0.5 text-muted-foreground">{session.message}</p> : null}
-              <p className="mt-1 text-muted-foreground">
-                Sign in or click through in the page, then the form will appear here.
-              </p>
+              {!/sign in/i.test(session?.message || "") ? (
+                <p className="mt-1 text-muted-foreground">
+                  Sign in or click through in the page, then the form will appear here.
+                </p>
+              ) : null}
             </div>
           ) : null}
 
