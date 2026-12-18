@@ -56,6 +56,7 @@ describe("routing", () => {
       "#/profile/memory",
       "#/cvs",
       "#/cvs/master",
+      "#/cvs/skills",
       "#/cvs/studio",
       "#/settings",
       "#/settings/storage",

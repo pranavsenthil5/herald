@@ -74,7 +74,7 @@ export function registerMetaTools(server) {
           .string()
           .optional()
           .describe(
-            "profile: basics|contact|links|authorization|background|selfid|answers|memory; cvs: favourites|master|studio; settings: general|appearance|storage|ai|tracking|help|data",
+            "profile: basics|contact|links|authorization|background|selfid|answers|memory; cvs: favourites|master|skills|studio; settings: general|appearance|storage|ai|tracking|help|data",
           ),
         jobId: z
           .union([z.string(), z.number()])

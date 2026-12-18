@@ -1118,16 +1118,38 @@ export const api = {
     };
   },
   storage: () => json<StorageUsage>("/api/storage"),
-  clearStorage: (target: string) =>
-    json<StorageUsage>("/api/storage/clear", {
+  clearStorage: async (target: string) => {
+    const usage = await json<StorageUsage>("/api/storage/clear", {
       method: "POST",
       body: JSON.stringify({ target }),
-    }),
-  resetData: (scope: ResetScope) =>
-    json<{ scope: ResetScope }>("/api/reset", {
+    });
+    // Bridge only deletes the Chrome apply profile; also wipe the embedded
+    // WKWebView profile when running inside Tauri.
+    if (target === "applyBrowser" && isTauriRuntime()) {
+      try {
+        const { invoke } = await import("@tauri-apps/api/core");
+        await invoke("apply_clear_profile");
+      } catch {
+        /* best effort — bridge clear already succeeded */
+      }
+    }
+    return usage;
+  },
+  resetData: async (scope: ResetScope) => {
+    const result = await json<{ scope: ResetScope }>("/api/reset", {
       method: "POST",
       body: JSON.stringify({ scope }),
-    }),
+    });
+    if (scope === "everything" && isTauriRuntime()) {
+      try {
+        const { invoke } = await import("@tauri-apps/api/core");
+        await invoke("apply_clear_profile");
+      } catch {
+        /* best effort */
+      }
+    }
+    return result;
+  },
   exportData: (preferences: Record<string, string>) =>
     json<{ path: string; bytes: number }>("/api/export", {
       method: "POST",
@@ -1162,6 +1184,12 @@ export const api = {
     json<{ cv: CvInfo; cvs: CvInfo[]; report: FitReport }>(`/api/profile/cvs/${encodeURIComponent(id)}/rebuild`, {
       method: "POST",
       body: "{}",
+    }),
+  cvSkills: () => json<SkillInventoryState>("/api/cv/skills"),
+  saveCvSkills: (inventory: SkillInventory) =>
+    json<SkillInventoryState>("/api/cv/skills", {
+      method: "PUT",
+      body: JSON.stringify({ inventory }),
     }),
   cvMaster: () => json<MasterState>("/api/cv/master"),
   saveCvMaster: (master: MasterCv) =>
@@ -1386,6 +1414,38 @@ export type MasterEducation = {
 };
 export type MasterSkillGroup = { id: string; category: string; items: string[] };
 export type MasterCredit = { id: string; title: string; org: string; year: string; detail?: string };
+
+export const SKILL_PROFICIENCY = ["exploring", "familiar", "comfortable", "strong", "expert"] as const;
+export type SkillProficiency = (typeof SKILL_PROFICIENCY)[number];
+export const SKILL_CAN = ["side_projects", "production", "independent", "debug", "architecture"] as const;
+export type SkillCan = (typeof SKILL_CAN)[number];
+export const SKILL_LIMITS = ["docs", "pairing", "rusty", "read_more"] as const;
+export type SkillLimit = (typeof SKILL_LIMITS)[number];
+
+export type InventorySkill = {
+  id: string;
+  name: string;
+  catalogId: string;
+  professionalYears: number;
+  totalYears: number;
+  /** Legacy alias of totalYears, kept so older readers still see a years value. */
+  years: number;
+  proficiency: SkillProficiency | "";
+  can: SkillCan[];
+  limits: SkillLimit[];
+  note: string;
+};
+
+export type SkillInventory = {
+  version: number;
+  updatedAt: string;
+  skills: InventorySkill[];
+};
+
+export type SkillInventoryState = {
+  inventory: SkillInventory;
+  exists: boolean;
+};
 
 /** The one structured record of your career that every generated CV is built from. */
 export type MasterCv = {

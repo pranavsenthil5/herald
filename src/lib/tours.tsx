@@ -80,7 +80,7 @@ export const TOURS: TourDef[] = [
         popover: {
           title: "CVs",
           description:
-            "Your master CV, favourite documents and Studio.",
+            "Your master CV, skill inventory, favourite documents and Studio.",
           side: "top",
         },
       },
@@ -178,14 +178,14 @@ export const TOURS: TourDef[] = [
   {
     id: "cvs",
     title: "CVs tour",
-    description: "Master CV, favourites and Studio.",
+    description: "Master CV, skills, favourites and Studio.",
     steps: [
       {
         element: '[data-tour="cvs-tabs"]',
         popover: {
-          title: "Three places",
+          title: "Four places",
           description:
-            "Favourites are the CVs you pick from when applying. The master holds every fact about your career. The studio turns the master into a CV.",
+            "Favourites are the CVs you pick from when applying. The master holds career facts. Skills records proficiency for job fit, including side work. The studio turns the master into a CV.",
           side: "bottom",
         },
       },
@@ -194,7 +194,7 @@ export const TOURS: TourDef[] = [
         popover: {
           title: "Start with the master",
           description:
-            "Add your roles, projects, education and skills once, or import them from a CV you already have. Edit career facts in CVs → Master CV.",
+            "Add your roles, projects, education and CV skill lines once, or import them from a CV you already have. Record years and proficiency in CVs → Skills.",
           side: "top",
         },
       },

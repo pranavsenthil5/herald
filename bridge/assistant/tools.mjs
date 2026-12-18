@@ -144,7 +144,7 @@ const TOOLS = [
     kind: "client",
     def: fn(
       "navigate",
-      "Take the user to a page in the app. section is one of: pipeline (status), discover (sub: scans|schedules|activity|preferences), sources (kind: companies|pages|boards, optional slug), preferences, cvs (optional part: favourites|master|studio), profile (optional part), settings (part), apply (jobId).",
+      "Take the user to a page in the app. section is one of: pipeline (status), discover (sub: scans|schedules|activity|preferences), sources (kind: companies|pages|boards, optional slug), preferences, cvs (optional part: favourites|master|skills|studio), profile (optional part), settings (part), apply (jobId).",
       {
         properties: {
           section: { type: "string", enum: ["pipeline", "discover", "sources", "preferences", "cvs", "profile", "settings", "apply"] },
@@ -156,7 +156,7 @@ const TOOLS = [
             type: "string",
             enum: [
               "basics", "contact", "links", "authorization", "background", "selfid", "answers", "memory",
-              "favourites", "master", "studio",
+              "favourites", "master", "skills", "studio",
               "general", "appearance", "storage", "ai", "tracking", "help", "data",
             ],
           },

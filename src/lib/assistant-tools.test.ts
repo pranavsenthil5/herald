@@ -41,6 +41,9 @@ describe("routeFromArgs", () => {
     expect(routeFromArgs({ section: "cvs", part: "studio" })).toEqual({
       route: { section: "cvs", part: "studio" },
     });
+    expect(routeFromArgs({ section: "cvs", part: "skills" })).toEqual({
+      route: { section: "cvs", part: "skills" },
+    });
     // CVs used to be a profile section.
     expect(routeFromArgs({ section: "profile", part: "cvs" })).toEqual({ route: { section: "cvs" } });
     expect(routeFromArgs({ section: "profile", part: "memory" })).toEqual({

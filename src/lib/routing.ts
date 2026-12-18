@@ -24,7 +24,7 @@ export const PROFILE_SECTIONS = [
 export type ProfileSection = (typeof PROFILE_SECTIONS)[number];
 
 /** The CVs area: your curated library, the master record, and the studio. */
-export const CV_PARTS = ["favourites", "master", "studio"] as const;
+export const CV_PARTS = ["favourites", "master", "skills", "studio"] as const;
 export type CvPart = (typeof CV_PARTS)[number];
 
 export const SETTINGS_SECTIONS = [
