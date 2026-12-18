@@ -16,7 +16,14 @@ export async function setStatus(request, job, status) {
 }
 export async function readyEnvironment(page, ok = true) {
   await page.route("**/api/environment", route => route.fulfill({ json: {
-    checks: [{ id: "node", label: "Node.js", ok, detail: ok ? "Fixture ready" : "Fixture missing", installUrl: "https://nodejs.org" }],
+    checks: [{
+      id: "node",
+      label: "Node.js",
+      severity: "required",
+      ok,
+      detail: ok ? "Fixture ready" : "Fixture missing",
+      installUrl: "https://nodejs.org",
+    }],
   } }));
 }
 export function evaluationReport(score = 4.5) {

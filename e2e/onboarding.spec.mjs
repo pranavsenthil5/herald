@@ -73,7 +73,7 @@ test("S2: failed system checks gate setup and offer an install link", async ({ p
   await page.getByRole("button", { name: "Get started" }).click();
   await expect(page.getByRole("link", { name: "Install", exact: true })).toHaveAttribute("href", "https://nodejs.org");
   await page.getByRole("button", { name: "Continue", exact: true }).click();
-  await expect(page.getByText("Install the missing tools above, then continue.")).toBeVisible();
+  await expect(page.getByText("Install the required tools above, then continue.")).toBeVisible();
   await expect(page.getByRole("heading", { name: "System check" })).toBeVisible();
 });
 
