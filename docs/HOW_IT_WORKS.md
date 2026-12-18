@@ -80,7 +80,7 @@ Jobs go to SQLite as inbox rows. Auto-filter from **Pipeline** skips evaluated j
 
 ### 4. Evaluate
 
-Default mode is slim fit: overlay `modes/px-fit.md` (not full `oferta`). A required years minimum above the profile YOE, including 3+, is a Skip. A required skill needs work, project, or internship evidence; a skills-line mention or a substitute is only partial, and a missing required skill cannot Apply.
+Default mode is slim fit: overlay `modes/px-fit.md` (not full `oferta`). A required years minimum above the profile YOE, including 3+, is a Skip. A required skill needs work, project, or internship evidence, or qualifying skill-inventory evidence (Comfortable or higher plus real use). A skills-line mention or a substitute is only partial, and a missing required skill cannot Apply.
 
 `bridge/evaluate.mjs`:
 
@@ -88,7 +88,7 @@ Default mode is slim fit: overlay `modes/px-fit.md` (not full `oferta`). A requi
 2. JD text / facts (`bridge/job-details.mjs`) — Career Ops `fetch-jd.mjs`, then `browser-extract.mjs` on a miss. Freehire jobs resolve the go URL to the employer posting first; freehire description HTML is not used.
 3. Export Career Ops user layer
 4. Run ChatGPT API (`openai-eval.mjs` + `px-fit`) or Codex CLI, depending on **Settings → AI**
-5. Parse score / verdict into SQLite, then clamp years shortfalls to Skip and missing required skills below Apply
+5. Parse score / verdict into SQLite, then clamp years shortfalls to Skip and missing required skills below Apply. Skill inventory is exported as `skill-inventory.md` for fit only.
 
 ### 5. Apply
 
@@ -119,6 +119,7 @@ Edit the **overlay**, not files inside the submodule. Bump checklist: [CAREER_OP
 - **Profile** — contact, work authorization, background, voluntary self-ID, answer bank; autosaves; completeness at the top
 - **Favourites** — uploaded and generated CVs under `<data>/data/cvs/`. Generated PDFs refresh in place after Master CV or CV contact details change.
 - **Master CV** — structured career facts (`cv-master.json`); optional AI **import from CV** (transcribe only, confirm before write)
+- **Skills** — self-reported technologies (`skill-inventory.json`) with professional years, total years, proficiency, and can/cannot details; used for fit, not for generated CVs
 - **Studio** — HTML → PDF via local Chrome; deterministic page-fit (`bridge/cv-fit.mjs`) tightens typography then drops lowest-value bullets; master is never mutated
 
 Import a Career Ops `cv.md` without AI:

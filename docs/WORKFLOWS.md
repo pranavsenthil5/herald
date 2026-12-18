@@ -144,6 +144,7 @@ Profile tabs ([src/pages/ProfilePage.tsx](../src/pages/ProfilePage.tsx)): Person
 - C3 Memory CRUD. Assistant memories; delete from Profile → Memory.
 - C4 Favourites. Upload, favourite, default, delete with confirm. Existing coverage in [e2e/cv-library.spec.mjs](../e2e/cv-library.spec.mjs).
 - C5 Master CV. Edit career facts. Contact comes from Profile. Existing coverage in profile-workspace + cv specs.
+- C5b Skills. Search a technology, set professional and total years and proficiency, reload. Coverage in [e2e/cv-skills.spec.mjs](../e2e/cv-skills.spec.mjs).
 - C6 Import from a CV. Master editor → Import from a CV. AI transcribes; user confirms before write. Needs stubbed AI.
 - C7 Studio. Empty studio → master. Layout controls, page limit, preview/save mismatch, Save as new, PDF download, MCP text. Largely covered in [e2e/cv.spec.mjs](../e2e/cv.spec.mjs).
 - C8 Generated PDFs refresh when master or CV header changes. Already covered.

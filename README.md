@@ -31,7 +31,7 @@ Built on [Career Ops](https://github.com/career-ops-hq/career-ops). Discover can
 | **Discover** | Scan career pages and boards for matching roles |
 | **Pipeline** | Auto-filter inbox jobs and move them through stages |
 | **Apply** | Guided apply with an embedded browser on desktop |
-| **CVs** | Master CV, Studio and favourite application documents |
+| **CVs** | Master CV, Skills, Studio and favourite application documents |
 | **Profile** | Contact information and answers for application forms |
 | **Assistant** | In-app chat + Cursor MCP against the local bridge |
 
@@ -99,12 +99,13 @@ There is no sidebar. A floating **dock** holds the app:
 | **Discover** | Scans, schedules, activity and job preferences |
 | **Sources** | Companies, career pages, boards |
 | Search / <kbd>⌘K</kbd> | Command palette |
-| CVs | Favourites, Master CV and Studio |
+| CVs | Favourites, Master CV, Skills and Studio |
 | Avatar | Profile |
 | Gear | Settings |
 
 - **Profile** holds identity, contact information, links, work authorization and reusable answers. CVs share the name, contact information and links stored here.
 - **CVs → Master CV** holds your career history for Studio and application autofill. Generated PDFs refresh automatically when you change your Master CV or CV contact details, using the layout and content selections for each version.
+- **CVs → Skills** records technologies, professional years, total years, proficiency, and what you can or cannot do, including side work the Master CV does not list. Job fit uses this inventory. Generated CVs still come from the Master CV.
 - **Discover → Job preferences** sets the title, location, minimum salary and posting age rules for scans. Salary expectation in Profile is the answer used on application forms.
 
 Shortcuts: `⌘1`–`⌘6` pages, `⌘,` Settings, `g` then `j`/`d`/`s`/`f`/`u` (Pipeline / Discover / Sources / Preferences / Profile), `?` for the full list. Legacy `#/jobs`, `#/scan`, `#/portals`, `#/filters`, `#/companies` hashes still redirect.
