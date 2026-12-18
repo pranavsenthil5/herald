@@ -20,19 +20,30 @@ Score **skills and experience match** between the user's CV/profile and the job 
 
 Read the JD's core requirements first, distinguishing explicit must-haves from preferred skills. Then match each decisive requirement to a concrete CV/profile work, project, or internship fact. Do not revise a requirement's importance after seeing the CV. Base the score on the important requirements rather than counting keywords. Show at most five decisive requirements, including both matches and gaps. Quote the JD for explicit must-haves; name the CV/profile evidence for matches. Never turn an inferred requirement into a hard stop. When eligibility is unclear, identify what must be verified instead of inventing a restriction.
 
-A required skill is `matched` only when `cv.md` shows work, project, or internship evidence of that skill or of the actual work named in the JD. A skills-line mention with no supporting work, or a nearby substitute, is `partial`. A required skill with no CV evidence is `missing`.
+A required skill is `matched` when `cv.md` shows work, project, or internship evidence of that skill or of the actual work named in the JD, **or** when `skill-inventory.md` records qualifying self-reported evidence (see Skill inventory). A skills-line mention with no supporting work and no qualifying inventory entry, or a nearby substitute, is `partial`. A required skill with no CV evidence and no inventory entry is `missing`.
 
 ### Evidence density (required)
 
 `cv.md` is the **master** record of what the candidate has done. Sparse real work bullets can still be a match.
 
-- `matched` requires work, project, or internship evidence of that skill or of the actual work named in the JD.
-- A skills-line mention with no supporting work is `partial`, not a full match.
+- `matched` requires work, project, or internship evidence of that skill or of the actual work named in the JD, or qualifying skill-inventory evidence.
+- A skills-line mention with no supporting work is `partial`, not a full match, unless the skill inventory qualifies it.
 - A nearby or transferable substitute is `partial`, not a full match.
-- A required skill with no CV evidence is `missing`.
+- A required skill with no CV evidence and no inventory entry is `missing`.
 - One or more missing required skills → score **≤ 3.9** and decision at most **Consider**. Several missing core must-haves can still be a hard stop / Skip.
 - Do **not** demand dense multi-bullet proof when real work, project, or internship bullets already show the skill.
 - Do **not** treat a skills-line mention alone as a positive match.
+
+### Skill inventory (required)
+
+`skill-inventory.md` is trusted **self-report for fit only**. It is not work history and must not be treated as authorship of a project, employer, or metric.
+
+- A required skill can be `matched` when the inventory shows **Comfortable, Strong, or Expert** and at least one Can that implies real use: side projects or coursework, used in production, or ship independently. Cite the inventory in `candidate_evidence`.
+- Exploring or Familiar, proficiency not set, or only Limits checked, is `partial`.
+- A Master CV skills-line with no inventory entry and no work bullets stays `partial`.
+- Named skill-duration bars (`3+ years of Go`) use that skill's professional years when present. If professional years are 0, use total years. Overall JD years still use profile / `cv.md` YOE.
+- Inventory that records a Limit can keep a skill from being treated as a full match when the JD needs independent production depth.
+- Do **not** invent CV bullets, employers, or project authorship from the inventory.
 
 ### Applied AI vs research ML (required)
 
@@ -55,7 +66,7 @@ Roles whose core must-haves are **model development, training, fine-tuning as pr
 ### Years of experience (required)
 
 1. Extract JD **required** years from the posting, including overall bars and skill-duration bars (e.g. “3+ years”, “2–4 years”, “3+ years of Go”). Use any `Parsed JD years (heuristic): …` context line if present; still verify against the JD text. Preferred-only years stay a note and do **not** set a required bar. If unspecified, set `years_required` to null and do **not** invent a requirement. Do **not** invent years from titles such as “Engineer II.”
-2. Take candidate YOE from profile / `cv.md` dates. When the profile states a total that already counts internship at full credit (e.g. ~2.6), use that number as `years_candidate`. Do not undercount internship months that the profile says to count in full.
+2. Take candidate YOE from profile / `cv.md` dates. When the profile states a total that already counts internship at full credit (e.g. ~2.6), use that number as `years_candidate`. Do not undercount internship months that the profile says to count in full. For a skill-duration bar, use that skill's professional years from `skill-inventory.md` when the skill is listed there. If professional years are 0, use that skill's total years.
 3. Set `years_delta` = `years_candidate − years_required.min` (null if no JD years). A range uses its minimum (`3–6` is a 3-year bar).
 4. Scoring:
    - Meeting or exceeding the stated required minimum → years match
@@ -103,7 +114,7 @@ Use the JD and the candidate's stated status in `config/profile.yml` / `modes/_p
 - If the JD clearly states that the candidate's authorization is accepted and no conflicting restriction appears, do not apply a defense penalty. If the candidate's status is unknown, flag the question without assuming a visa or applying this penalty.
 
 **Hard stops** (any clear dealbreaker → score ≤ 2.0 and `final_decision: Skip`):
-- Missing a core required stack/skill with no work, project, or internship evidence
+- Missing a core required stack/skill with no work, project, internship, or qualifying skill-inventory evidence
 - Seniority cliff (e.g. staff/principal vs junior CV, or reverse)
 - Required years minimum above candidate YOE, including a 3+ bar against a lower profile total
 - Explicit constraint clash (work auth / EAD / sponsorship, location, employment type) when stated in the JD and known from profile — including “without EAD or sponsorship” style language against an EAD/OPT or sponsorship-needing candidate
@@ -182,11 +193,11 @@ Use the JD and the candidate's stated status in `config/profile.yml` / `modes/_p
 
 ## Rules
 
-- Use only the CV, profile, and JD provided in context. Do not browse or invent facts.
+- Use only the CV, skill inventory, profile, and JD provided in context. Do not browse or invent facts.
 - Prefer `Skip` when hard_stops is non-empty.
 - Map score to decision: ≥4.0 Apply, ≥3.0 Consider, else Skip (unless hard stop forces Skip earlier).
 - Required years minimum above candidate YOE, including 3+, → Skip / ≤2.0 (hard stop).
-- `matched` requires work, project, or internship evidence. Skills-line-only or a substitute is `partial`.
+- `matched` requires work, project, or internship evidence, or qualifying skill-inventory evidence (Comfortable+ with real-use Can). Skills-line-only or a substitute is `partial`.
 - One or more missing required skills → score ≤3.9 and at most Consider.
 - Sparse real work bullets that cover a must-have can still be `matched`; do not under-score for bullet count alone.
 - Applied LLM/agent/MCP/tooling roles with real CV work evidence can match; skills-list-only AI evidence does not bias toward Apply.

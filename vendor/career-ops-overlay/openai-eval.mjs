@@ -78,6 +78,7 @@ const PATHS = {
   shared:  join(ROOT, 'modes', '_shared.md'),
   oferta:  join(ROOT, 'modes', 'oferta.md'),
   cv:        join(DATA_ROOT, 'cv.md'),
+  skillInventory: join(DATA_ROOT, 'skill-inventory.md'),
   profileYml: getProfilePath(),
   profile:    join(DATA_ROOT, 'modes', '_profile.md'),
   custom:     join(DATA_ROOT, 'modes', '_custom.md'),
@@ -330,7 +331,13 @@ const sharedContext = slimFit ? '' : readFile(PATHS.shared, 'modes/_shared.md');
 const ofertaLogic   = slimFit
   ? readFile(modePath, modeFile)
   : readFile(PATHS.oferta, 'modes/oferta.md');
-const cvContent     = heraldContext.cv === false ? '[CV withheld by the user]' : readFile(PATHS.cv, 'cv.md');
+const cvRaw         = heraldContext.cv === false ? '[CV withheld by the user]' : readFile(PATHS.cv, 'cv.md');
+const inventoryRaw  = (!slimFit || heraldContext.cv === false)
+  ? ''
+  : (existsSync(PATHS.skillInventory) ? readFileSync(PATHS.skillInventory, 'utf-8').trim() : 'None recorded.');
+const cvContent     = inventoryRaw
+  ? `${cvRaw}\n\n--- skill-inventory.md (self-reported; fit only) ---\n${inventoryRaw}`
+  : cvRaw;
 const profileYml    = heraldContext.profile === false ? '[Profile withheld by the user]' : readFile(PATHS.profileYml, 'config/profile.yml');
 const profileContent = heraldContext.profile === false ? '[Profile withheld by the user]' : readFile(PATHS.profile, 'modes/_profile.md');
 // _custom.md is optional: an absent file is a valid end state, so no warning.

@@ -55,6 +55,10 @@ describe("px-fit slim evaluate prompt", () => {
     assert.match(prompt, /including \*\*3\+\*\*/);
     assert.match(prompt, /work, project, or internship evidence/i);
     assert.match(prompt, /skills-line mention with no supporting work/i);
+    assert.match(prompt, /Skill inventory/i);
+    assert.match(prompt, /--- skill-inventory.md ---/);
+    assert.match(prompt, /Comfortable, Strong, or Expert/);
+    assert.match(prompt, /professional years/);
     assert.match(prompt, /model development|benchmarking|supervised/i);
     assert.doesNotMatch(prompt, /--- modes\/oferta\.md ---/);
     assert.doesNotMatch(prompt, /--- modes\/_shared\.md ---/);

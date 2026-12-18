@@ -127,9 +127,13 @@ describe("career-ops-export", () => {
     const yml = await readFile(result.profileYmlPath, "utf8");
     assert.match(cv, /# Ada Lovelace/);
     assert.match(cv, /Analytical Engines Ltd/);
+    assert.doesNotMatch(cv, /Skill inventory/);
+    const inventory = await readFile(join(env.dataRoot, "skill-inventory.md"), "utf8");
+    assert.match(inventory, /None recorded/);
     assert.match(yml, /80000/);
     assert.match(yml, /Backend Engineer/);
     assert.match(exportSummaryLine(result), /Exported career-ops user layer/);
+    assert.match(exportSummaryLine(result), /skill-inventory.md/);
   });
 
   it("seeds _profile.md once and leaves hand edits alone", async () => {

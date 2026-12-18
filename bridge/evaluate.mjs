@@ -423,6 +423,11 @@ export async function buildCodexEvalPrompt({
     parts.push("\n--- cv.md ---\n");
     parts.push(cv);
   }
+  if (context.cv) {
+    const inventory = await readDataFile("skill-inventory.md");
+    parts.push("\n--- skill-inventory.md ---\n");
+    parts.push(inventory.trim() || "None recorded.");
+  }
   if (context.profile && profileYml.trim()) {
     parts.push("\n--- config/profile.yml ---\n");
     parts.push(profileYml);

@@ -12,6 +12,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { dataRoot, workspaceRoot } from "./paths.mjs";
 import { isMasterEmpty, normalizeMaster, readMaster } from "./cv-master.mjs";
+import { writeInventoryMarkdown } from "./skill-inventory.mjs";
 import { getProfile, locationFromAddress } from "./profile.mjs";
 import { getPreferences } from "./assistant/preferences.mjs";
 
@@ -339,7 +340,7 @@ function stubProfileMd(profile, prefs) {
 ${titles}. Prefer roles matching Preferences title filters.
 
 ## Your Adaptive Framing
-Frame claims only from cv.md. Do not invent metrics or authorship.
+Frame claims only from cv.md. Do not invent metrics or authorship. Skill inventory is fit evidence only and is not CV authorship.
 
 ## Your Comp Targets
 ${min > 0 ? `USD ${min.toLocaleString("en-US")} annual minimum from Preferences.` : "No compensation floor set in Preferences."}
@@ -418,6 +419,7 @@ export async function exportCareerOpsUserLayer(opts = {}) {
 
   await writeFile(cvPath, masterToCareerOpsMd(master, profile), "utf8");
   await writeFile(profileYmlPath, buildProfileYml(profile, prefs), "utf8");
+  const inventory = await writeInventoryMarkdown();
 
   await seedModeFile(
     "modes/_profile.md",
@@ -437,13 +439,14 @@ export async function exportCareerOpsUserLayer(opts = {}) {
     profileYmlPath,
     profileMdPath,
     customMdPath,
+    inventoryPath: inventory.path,
     seeded,
   };
 }
 
 /** One-line summary for eval logs. */
 export function exportSummaryLine(result) {
-  const parts = ["cv.md", "config/profile.yml"];
+  const parts = ["cv.md", "config/profile.yml", "skill-inventory.md"];
   if (result.seeded?.length) {
     parts.push(`seeded ${result.seeded.join(", ")}`);
   }
