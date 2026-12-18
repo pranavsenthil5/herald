@@ -309,6 +309,7 @@ pub fn run() {
             apply_webview::apply_url,
             apply_webview::apply_eval,
             apply_webview::apply_close,
+            apply_webview::apply_clear_profile,
             #[cfg(target_os = "macos")]
             menu_bar::take_menu_bar_action,
         ])

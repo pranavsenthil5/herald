@@ -4,6 +4,10 @@
 //! the ATS application page can be shown, scripted and filled from the app.
 //! The frontend drives it through the `apply_*` commands below; page scripts
 //! run via the host's evaluate call, so page CSP cannot block them.
+//!
+//! Google / Apple / Microsoft OAuth popups open as real related windows that
+//! share the same browsing profile so "Sign in with Google" works and sessions
+//! persist across launches (macOS >= 14).
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc;
@@ -13,17 +17,25 @@ use serde::{Deserialize, Serialize};
 use tauri::webview::{NewWindowResponse, PageLoadEvent};
 use tauri::{
     AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Rect, Url, WebviewBuilder,
-    WebviewUrl,
+    WebviewUrl, WebviewWindowBuilder,
 };
 
 const LABEL: &str = "apply-view";
+/// Prefix for OAuth popup window labels (`apply-oauth-1`, …).
+const OAUTH_LABEL_PREFIX: &str = "apply-oauth-";
 /// Stable id so ATS logins persist across launches (macOS >= 14).
 const PROFILE_ID: [u8; 16] = *b"projectx-apply01";
 const EVAL_TIMEOUT: Duration = Duration::from_secs(20);
 
+/// Safari-like desktop UA. Google blocks default WKWebView UAs that omit
+/// `Version/…` and `Safari/…` tokens ("This browser may not be secure").
+const SAFARI_UA: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) \
+    AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.6 Safari/605.1.15";
+
 /// Id of the most recently opened apply webview. A stale panel (replaced by a
 /// newer one) must not be able to close its successor's webview.
 static CURRENT_VIEW: AtomicU64 = AtomicU64::new(0);
+static OAUTH_SEQ: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Clone, Copy, Deserialize)]
 pub struct Bounds {
@@ -59,9 +71,147 @@ fn rect(b: Bounds) -> Rect {
     }
 }
 
+/// Hosts that must open as a real popup so OAuth can keep `window.opener`.
+fn is_oauth_popup_url(url: &Url) -> bool {
+    let host = url.host_str().unwrap_or("").to_ascii_lowercase();
+    let path = url.path();
+    if host == "accounts.google.com"
+        || host == "account.google.com"
+        || (host.ends_with(".google.com") && path.contains("oauth"))
+        || host == "appleid.apple.com"
+        || host == "login.microsoftonline.com"
+        || host == "login.live.com"
+        || host == "login.yahoo.com"
+        || ((host == "www.facebook.com" || host == "facebook.com") && path.contains("login"))
+    {
+        return true;
+    }
+    // LinkedIn SSO / checkpoint flows that open as popups.
+    if (host == "www.linkedin.com" || host == "linkedin.com")
+        && (path.contains("/uas/") || path.contains("/checkpoint/") || path.contains("/oauth/"))
+    {
+        return true;
+    }
+    false
+}
+
+/// After OAuth, the popup often redirects back to the site that started login.
+/// Closing then returns focus to the embedded apply view.
+fn is_oauth_done_url(url: &Url) -> bool {
+    let host = url.host_str().unwrap_or("").to_ascii_lowercase();
+    if is_oauth_popup_url(url) {
+        return false;
+    }
+    // about:blank during handoff — keep open.
+    if url.scheme() == "about" {
+        return false;
+    }
+    // Common return targets after Google / SSO.
+    host.contains("linkedin.com")
+        || host.contains("greenhouse.io")
+        || host.contains("lever.co")
+        || host.contains("ashbyhq.com")
+        || host.contains("workable.com")
+        || host.contains("smartrecruiters.com")
+        || host.contains("myworkdayjobs.com")
+        || host.contains("jobvite.com")
+        || host.contains("icims.com")
+        || host.contains("bamboohr.com")
+}
+
+fn close_oauth_popups(app: &AppHandle) {
+    let labels: Vec<String> = app
+        .webview_windows()
+        .keys()
+        .filter(|l| l.starts_with(OAUTH_LABEL_PREFIX))
+        .cloned()
+        .collect();
+    for label in labels {
+        if let Some(w) = app.get_webview_window(&label) {
+            let _ = w.close();
+        }
+    }
+}
+
 fn close_existing(app: &AppHandle) {
+    close_oauth_popups(app);
     if let Some(wv) = app.get_webview(LABEL) {
         let _ = wv.close();
+    }
+}
+
+fn open_oauth_popup(
+    app: &AppHandle,
+    url: Url,
+    features: tauri::webview::NewWindowFeatures,
+) -> NewWindowResponse<tauri::Wry> {
+    let seq = OAUTH_SEQ.fetch_add(1, Ordering::SeqCst) + 1;
+    let label = format!("{OAUTH_LABEL_PREFIX}{seq}");
+    // about:blank + window_features: WKWebView loads the requested URL itself
+    // and keeps opener linkage (same pattern as Tauri's built-in Allow handler).
+    let blank: Url = "about:blank".parse().expect("about:blank");
+    let mut builder = WebviewWindowBuilder::new(app, &label, WebviewUrl::External(blank))
+        .title("Sign in")
+        .inner_size(480.0, 640.0)
+        .resizable(true)
+        .user_agent(SAFARI_UA)
+        .on_navigation(|u| matches!(u.scheme(), "http" | "https" | "about"));
+
+    // window_features applies position/size and, on macOS, the opener's
+    // WKWebViewConfiguration (required for related-webview OAuth).
+    #[cfg(any(
+        target_os = "macos",
+        windows,
+        target_os = "linux",
+        target_os = "dragonfly",
+        target_os = "freebsd",
+        target_os = "netbsd",
+        target_os = "openbsd"
+    ))]
+    {
+        builder = builder.window_features(features);
+    }
+    #[cfg(not(any(
+        target_os = "macos",
+        windows,
+        target_os = "linux",
+        target_os = "dragonfly",
+        target_os = "freebsd",
+        target_os = "netbsd",
+        target_os = "openbsd"
+    )))]
+    {
+        let _ = features;
+        let _ = url;
+    }
+
+    let close_app = app.clone();
+    let close_label = label.clone();
+    builder = builder.on_page_load(move |_wv, payload| {
+        if !matches!(payload.event(), PageLoadEvent::Finished) {
+            return;
+        }
+        let Ok(loaded) = Url::parse(&payload.url().to_string()) else {
+            return;
+        };
+        if is_oauth_done_url(&loaded) {
+            if let Some(w) = close_app.get_webview_window(&close_label) {
+                let _ = w.close();
+            }
+        }
+    });
+
+    match builder.build() {
+        Ok(window) => NewWindowResponse::Create { window },
+        Err(err) => {
+            eprintln!("Herald: OAuth popup failed ({err}); falling back to in-view navigate");
+            if matches!(url.scheme(), "http" | "https") {
+                if let Some(wv) = app.get_webview(LABEL) {
+                    let _ = wv.navigate(url);
+                }
+            }
+            NewWindowResponse::Deny
+        }
     }
 }
 
@@ -82,6 +232,7 @@ pub async fn apply_open(app: AppHandle, url: String, bounds: Bounds) -> Result<u
 
     let builder = WebviewBuilder::new(LABEL, WebviewUrl::External(target))
         .profile_identifier(PROFILE_ID)
+        .user_agent(SAFARI_UA)
         .on_navigation(|u| matches!(u.scheme(), "http" | "https" | "about"))
         .on_page_load(move |_wv, payload| {
             let _ = load_app.emit(
@@ -95,12 +246,16 @@ pub async fn apply_open(app: AppHandle, url: String, bounds: Bounds) -> Result<u
         .on_document_title_changed(move |_wv, title| {
             let _ = title_app.emit("apply://title", TitlePayload { title });
         })
-        // Many ATS open the form in a new tab: load it in this view instead.
-        .on_new_window(move |url, _features| {
-            if matches!(url.scheme(), "http" | "https") {
-                if let Some(wv) = new_window_app.get_webview(LABEL) {
-                    let _ = wv.navigate(url);
-                }
+        .on_new_window(move |url, features| {
+            if !matches!(url.scheme(), "http" | "https") {
+                return NewWindowResponse::Deny;
+            }
+            if is_oauth_popup_url(&url) {
+                return open_oauth_popup(&new_window_app, url, features);
+            }
+            // ATS forms often open in a new tab — keep them in the apply pane.
+            if let Some(wv) = new_window_app.get_webview(LABEL) {
+                let _ = wv.navigate(url);
             }
             NewWindowResponse::Deny
         });
@@ -192,5 +347,25 @@ pub async fn apply_close(app: AppHandle, token: Option<u64>) -> Result<(), Strin
         }
     }
     close_existing(&app);
+    Ok(())
+}
+
+/// Wipe the persistent Apply browsing profile (cookies / localStorage).
+/// Closes the apply webview and OAuth popups first so the store can be removed.
+#[tauri::command]
+pub async fn apply_clear_profile(app: AppHandle) -> Result<(), String> {
+    close_existing(&app);
+    // Give WKWebView a beat to release the data store before deletion.
+    tauri::async_runtime::spawn_blocking(|| {
+        std::thread::sleep(Duration::from_millis(200));
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    #[cfg(any(target_os = "macos", target_os = "ios", windows))]
+    {
+        app.remove_profile(PROFILE_ID)
+            .await
+            .map_err(|e| format!("Couldn't clear apply browser data: {e}"))?;
+    }
     Ok(())
 }
